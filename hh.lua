@@ -677,7 +677,7 @@ end
 
 -- ========== treaties ==========
 local function emptyTiles(co)
-	local out,m=({},map())
+	local out,m={},map()
 	local k=ckey(col(co))
 	if not m or not k then return out end
 	local ct={}
