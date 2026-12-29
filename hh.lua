@@ -1,5 +1,5 @@
--- HH lite v28 · lowhp fallback · build-mode reachable max-factories · auto defenses
-print("HH LITE V28 START")
+-- HH lite v31 · farm probe fix (probeDead restored) · Opus dispatch embedded · auto country sync
+print("HH LITE V31 START")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
 local UIS=game:GetService("UserInputService")
@@ -21,16 +21,17 @@ for _,n in ipairs({"HH_LITE","HH_LOWHP","HH_AUTODRONE","HH_DRONEDBG","HH_MEGADUM
 local function main()
 local C={bg=Color3.fromRGB(18,20,26),sur=Color3.fromRGB(26,29,38),btn=Color3.fromRGB(38,42,54),line=Color3.fromRGB(58,64,80),txt=Color3.fromRGB(226,232,240),mut=Color3.fromRGB(140,150,168),amber=Color3.fromRGB(224,175,104),mint=Color3.fromRGB(126,196,152),red=Color3.fromRGB(200,110,110),dark=Color3.fromRGB(18,20,26)}
 local F={mono=Enum.Font.RobotoMono,med=Enum.Font.GothamMedium,bold=Enum.Font.GothamBold}
-local S={farmOn=false,farmMode="chaos",limit=7,form=1,formLocked=false,sent=0,grown=0,pend={},lastReason="",stopAll=false,
+local S={farmOn=false,farmMode="chaos",limit=7,form=1,formLocked=false,probeDead={},probeWatch=nil,
+sent=0,grown=0,pend={},lastReason="",stopAll=false,
 myOverride="",sel={},marks={},pool={},press=0,hlThr=7,hlCnt=50,hlDir="lt",giveMode=1,money="",wl="",
-busy=false,accOn=false,accepted={},
-drOn=false,drInt=2,drMode="finish",drWar=true,drFired=0,drMsg="",hpPrev={},hpHist={},drBuildMsg="",
-lhOn=false,lhThr=35,lhOwn=false,lhWar=true,lh={},lhSrc="",pick=nil,lastTile=nil,dirty=false,
-defOn=false,defTarget=2,defForm=1,defLocked=false,defSent=0,defMsg=""}
-local R={buyF=nil,sendT=nil,respT=nil,strike=nil,SC=nil,defF=nil}
+busy=false,accOn=false,accepted={},defOn=false,defMax=5,defLast={},
+drOn=false,drInt=2,drMode="finish",drWar=true,drFired=0,drMsg="",drCities=0,drOor=0,hpPrev={},hpHist={},
+lhOn=false,lhThr=35,lhOwn=false,lhWar=true,lh={},lhBig=false,pick=nil,lastTile=nil,dirty=false}
+local R={buyF=nil,sendT=nil,respT=nil,strike=nil,SC=nil,defB=nil}
 local UI={ctrls={}}
-local Cache={list={},cursor=0,own={},war={},other={},bOwn={},bWar={},bOther={},ownPos={},idx={},warKeys={},myKey=nil,mapCount=0}
+local Cache={list={},cursor=0,own={},war={},other={},bOwn={},bWar={},bOther={},idx={},warKeys={},myKey=nil,mapCount=0}
 local Pend={objs={}}
+local Valid={}
 local labelCache={}
 local function setLabel(l,txt) if labelCache[l]~=txt then labelCache[l]=txt l.Text=txt end end
 local function set(i,p,v) pcall(function() i[p]=v end) end
@@ -76,20 +77,8 @@ task.spawn(function()
 	pcall(function() R.respT=RS:WaitForChild("Diplomacy",6):WaitForChild("TreatyResponse",6) end)
 	pcall(function() R.strike=RS:WaitForChild("Strikes",6):WaitForChild("UseStrike",6) end)
 	pcall(function() R.SC=require(RS:WaitForChild("Common",6):WaitForChild("StrikesCommon",6)) end)
-	pcall(function()
-		local hit=nil
-		local function scan(o,d)
-			if d>3 or hit then return end
-			for _,ch in ipairs(o:GetChildren()) do
-				local n=ch.Name
-				if (ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction")) and (n:find("Defen") or n:find("defen") or n:find("Fort") or n:find("Bunker")) then hit=ch return end
-				scan(ch,d+1)
-			end
-		end
-		scan(RS,0)
-		R.defF=hit
-	end)
-	if not R.buyF then pcall(function() local hit=nil local function scan(o,d) if d>3 or hit then return end for _,ch in ipairs(o:GetChildren()) do if ch.Name=="PurchaseFactory" then hit=ch return end scan(ch,d+1) end end scan(RS,0) R.buyF=hit end) end
+	pcall(function() R.defB=RS:WaitForChild("Cities",6):WaitForChild("PurchaseDefense",6) end)
+	if not R.buyF then pcall(function() local hit=nil local function scan(o,d) if d>3 or hit then return end for _,ch in ipairs(o:GetChildren()) do if ch.Name=="PurchaseFactory" then hit=ch return end scan(ch,d+1) end end scan(RS,0) if hit then R.buyF=hit end end) end
 end)
 
 local function croot() return RS:FindFirstChild("Countries") end
@@ -156,6 +145,29 @@ local function tech(co,k,d)
 	local v=t and t:GetAttribute(k)
 	return type(v)=="number" and v or d
 end
+local function unitHealth(u)
+	local hp=u:GetAttribute("health")
+	if type(hp)=="number" then return hp end
+	hp=u:GetAttribute("shipHealth")
+	if type(hp)=="number" then return hp end
+	if u:IsA("Model") then
+		for _,ch in ipairs(u:GetChildren()) do
+			local h2=ch:GetAttribute("health")
+			if type(h2)=="number" then return h2 end
+			h2=ch:GetAttribute("shipHealth")
+			if type(h2)=="number" then return h2 end
+		end
+	end
+	return nil
+end
+local function unitPart(u)
+	if u:IsA("BasePart") then return u end
+	if u:IsA("Model") then
+		if u.PrimaryPart then return u.PrimaryPart end
+		return u:FindFirstChildWhichIsA("BasePart",true)
+	end
+	return nil
+end
 local function refreshIndex()
 	local r=croot()
 	Cache.idx={}
@@ -172,6 +184,27 @@ local function refreshIndex()
 		end
 	end
 end
+local function classify(t,own,war,other)
+	local ok,tc=pcall(function() return t.Color end)
+	if not ok then return end
+	local k=ckey(tc)
+	if not k then return end
+	if k==Cache.myKey then own[#own+1]=t
+	elseif Cache.warKeys[k] then war[#war+1]=t
+	else other[#other+1]=t end
+end
+local function fullScan()
+	local mp=map()
+	if not mp then return end
+	local list=mp:GetChildren()
+	local own,war,other={},{},{}
+	for _,t in ipairs(list) do
+		if t:IsA("BasePart") then classify(t,own,war,other) end
+	end
+	Cache.list=list; Cache.mapCount=#list; Cache.cursor=0
+	Cache.own,Cache.war,Cache.other=own,war,other
+	Cache.bOwn={};Cache.bWar={};Cache.bOther={}
+end
 local function scanStep()
 	local mp=map()
 	if not mp then return end
@@ -186,20 +219,10 @@ local function scanStep()
 	while Cache.cursor<n do
 		Cache.cursor+=1
 		local t=Cache.list[Cache.cursor]
-		if t and t:IsA("BasePart") then
-			local ok,tc=pcall(function() return t.Color end)
-			if ok then
-				local k=ckey(tc)
-				if k and k==Cache.myKey then Cache.bOwn[#Cache.bOwn+1]=t
-				elseif k and Cache.warKeys[k] then Cache.bWar[#Cache.bWar+1]=t
-				else Cache.bOther[#Cache.bOther+1]=t end
-			end
-		end
+		if t and t:IsA("BasePart") then classify(t,Cache.bOwn,Cache.bWar,Cache.bOther) end
 		if os.clock()-t0>0.0015 then return end
 	end
 	Cache.own=Cache.bOwn;Cache.war=Cache.bWar;Cache.other=Cache.bOther
-	Cache.ownPos={}
-	for _,t in ipairs(Cache.own) do Cache.ownPos[#Cache.ownPos+1]=t.Position end
 	Cache.bOwn={};Cache.bWar={};Cache.bOther={}
 	Cache.cursor=0
 end
@@ -209,14 +232,6 @@ local function enemyTiles(warOnly)
 	for _,t in ipairs(Cache.war) do out[#out+1]=t end
 	for _,t in ipairs(Cache.other) do out[#out+1]=t end
 	return out
-end
-local function nearestOwnDist(pos)
-	local best=nil
-	for _,p in ipairs(Cache.ownPos) do
-		local d=(p-pos).Magnitude
-		if not best or d<best then best=d end
-	end
-	return best or math.huge
 end
 
 local TTL,DIP=4,2.5
@@ -285,7 +300,7 @@ local function saveCfg()
 	pcall(function()
 		writefile(CFG,Http:JSONEncode({my=S.myOverride,fr=S.friend,lim=S.limit,mode=S.farmMode,
 		cnt=S.hlCnt,thr=S.hlThr,dir=S.hlDir,give=S.giveMode,money=S.money,wl=S.wl,
-		drInt=S.drInt,drMode=S.drMode,drWar=S.drWar,lhThr=S.lhThr,lhOwn=S.lhOwn,lhWar=S.lhWar,defT=S.defTarget}))
+		drInt=S.drInt,drMode=S.drMode,drWar=S.drWar,lhThr=S.lhThr,lhOwn=S.lhOwn,lhWar=S.lhWar,defMax=S.defMax}))
 	end)
 end
 local function loadCfg()
@@ -304,7 +319,7 @@ local function loadCfg()
 		S.lhThr=d.lhThr or S.lhThr
 		if d.lhOwn~=nil then S.lhOwn=d.lhOwn==true end
 		if d.lhWar~=nil then S.lhWar=d.lhWar==true end
-		S.defTarget=d.defT or S.defTarget
+		S.defMax=d.defMax or S.defMax
 	end)
 end
 loadCfg()
@@ -430,7 +445,8 @@ local a2=row(UI.pages[1],28); UI.farmB=B(a2,0.5,"ФАРМ: ВЫКЛ"); UI.modeB=
 local a3=row(UI.pages[1],26); LB(a3,0.22,"ЛИМИТ")
 UI.limIn=mkStep(a3,0.56,1,50,function() return S.limit end,function(v) S.limit=v end)
 UI.maxB=B(a3,0.22,"MAX",10)
-local a4=row(UI.pages[1],26); UI.defB=B(a4,0.5,"ЗАЩИТА: ВЫКЛ",10); LB(a4,0.14,"ДО"); UI.defIn=mkStep(a4,0.36,0,5,function() return S.defTarget end,function(v) S.defTarget=v end)
+local a4=row(UI.pages[1],26); UI.defB=B(a4,0.5,"ЗАЩ: ВЫКЛ",10); LB(a4,0.2,"ДО"); mkStep(a4,0.3,0,10,function() return S.defMax end,function(v) S.defMax=v end)
+UI.defInfo=L(UI.pages[1],16)
 UI.farmInfo=L(UI.pages[1],30)
 -- ДРУГ
 local b1=row(UI.pages[2],26); UI.friendIn=I(b1,0.72,S.friend,"страна друга"); UI.pickFrB=B(b1,0.28,"КАРТА",10)
@@ -647,6 +663,7 @@ local function buyArgs(c,shape)
 	return {c.Name,(p and p.Name) or ""}
 end
 local function probeForm(c)
+	S.probeDead=S.probeDead or {}
 	local isRF=R.buyF:IsA("RemoteFunction")
 	if isRF then
 		for shape=1,3 do
@@ -692,7 +709,7 @@ local function probeForm(c)
 end
 local function farmTick()
 	local m=me()
-	if not m then setLabel(UI.farmInfo,"нет страны — УЗНАТЬ/КАРТА") return end
+	if not m then setLabel(UI.farmInfo,"нет страны — авто/КАРТА") return end
 	if not R.buyF then setLabel(UI.farmInfo,"нет remote заводов") return end
 	local lim=(S.limit=="max") and 999 or S.limit
 	local list,needTotal={},0
@@ -751,40 +768,26 @@ local function farmTick()
 	setLabel(UI.farmInfo,("осталось %d | отправ %d | рост %d | f%d %s%s"):format(needTotal,S.sent,S.grown,S.form,isRF and "RF" or "RE",S.lastReason~="" and (" | "..S.lastReason) or ""))
 end
 
--- ========== defenses ==========
+-- ========== defense ==========
 local function defTick()
 	local m=me()
-	if not m then S.defMsg="нет страны" return end
-	if not R.defF then S.defMsg="remote защиты не найден" return end
-	local isRF=R.defF:IsA("RemoteFunction")
-	local done=0
+	if not m then setLabel(UI.defInfo,"нет страны") return end
+	if not R.defB then setLabel(UI.defInfo,"нет PurchaseDefense") return end
+	local price=tech(m,"cityDefensesPrice",3000)
+	if attr(m,"money")<price then setLabel(UI.defInfo,("мало денег %d<%d"):format(math.floor(attr(m,"money")),price)) return end
+	local best,bd=nil,nil
 	for _,c in ipairs(cityList(m)) do
-		local d=attr(c,"defenses")
-		if d<S.defTarget then
-			local before=d
-			local ok,res,reason
-			if S.defLocked then
-				if S.defForm==1 then ok,res,reason=callRemote(R.defF,{c},4) else ok,res,reason=callRemote(R.defF,{c.Name},4) end
-			else
-				ok,res,reason=callRemote(R.defF,{c},4)
-				if not (ok and res and res[1]==true) then
-					ok,res,reason=callRemote(R.defF,{c.Name},4)
-					if ok and res and res[1]==true then S.defForm=2 end
-				else S.defForm=1 end
-				S.defLocked=true
-			end
-			S.defSent+=1
-			if ok and (not isRF or (res and res[1]==true)) then
-				task.wait(0.3)
-				if attr(c,"defenses")>before then done+=1 end
-			else
-				S.defMsg=reason or "отказ"
-				local lw=(reason or ""):lower()
-				if lw:find("money") or lw:find("manpower") then break end
-			end
+		local d=c:GetAttribute("defenses")
+		d=type(d)=="number" and d or 0
+		if d<S.defMax then
+			local last=S.defLast[c] or 0
+			if os.clock()-last>20 and (not bd or d<bd) then best,bd=c,d end
 		end
 	end
-	if done>0 then S.defMsg="+"..done end
+	if not best then setLabel(UI.defInfo,("защита до %d готова"):format(S.defMax)) return end
+	S.defLast[best]=os.clock()
+	local ok,res,reason=callRemote(R.defB,{best},4)
+	setLabel(UI.defInfo,ok and ("защ: "..best.Name.." отправлено") or ("защ отказ: "..tostring(reason or "?")))
 end
 
 -- ========== treaties ==========
@@ -886,6 +889,56 @@ local function acceptScan()
 	for k in pairs(S.accepted) do if not k.Parent then S.accepted[k]=nil end end
 end
 
+-- ========== dispatch (Opus pattern, adapted: addr = tile Name) ==========
+local function dispatch(requests,k,reachable,holdSlot)
+	local picked,unknown={},{}
+	if not (k>=1) then return picked,unknown end
+	k=math.floor(k)
+	local function before(x,y)
+		if x.req.class~=y.req.class then return x.req.class<y.req.class end
+		if x.req.w~=y.req.w then return x.req.w>y.req.w end
+		return x.pos<y.pos
+	end
+	local byId={}
+	for pos,req in ipairs(requests) do
+		local item={req=req,pos=pos}
+		local old=byId[req.id]
+		if old==nil or before(item,old) then byId[req.id]=item end
+	end
+	local queue={}
+	for _,item in pairs(byId) do queue[#queue+1]=item end
+	table.sort(queue,before)
+	local cache={}
+	local function check(addr)
+		local c=cache[addr]
+		if c~=nil then return c end
+		local ok,res=pcall(reachable,addr)
+		local v
+		if ok and type(res)=="boolean" then v=res else v="error" end
+		cache[addr]=v
+		return v
+	end
+	local held=0
+	for _,item in ipairs(queue) do
+		if #picked+held>=k then break end
+		local req=item.req
+		local addr,unk=nil,false
+		if cache[req.a]~=true and cache[req.b]==true then
+			addr=req.b
+		else
+			local va=check(req.a)
+			if va==true then addr=req.a
+			else
+				local vb=check(req.b)
+				if vb==true then addr=req.b else unk=(va=="error" or vb=="error") end
+			end
+		end
+		if addr then picked[#picked+1]={req=req,addr=addr}
+		elseif unk then unknown[#unknown+1]=req if holdSlot then held+=1 end end
+	end
+	return picked,unknown
+end
+
 -- ========== drones ==========
 local function drLevel(m)
 	if R.SC and R.SC.GetDroneLevel then local ok,v=pcall(R.SC.GetDroneLevel,m) if ok and type(v)=="number" then return v end end
@@ -933,15 +986,16 @@ local function isLeaving(u)
 	return false
 end
 local function leadTile(t,u)
-	if not isLeaving(u) and u:GetAttribute("state")~="Moving" then return t end
+	local st=u:GetAttribute("state")
+	if not isLeaving(u) and st~="Moving" then return t end
 	local m=map()
 	if not m then return t end
-	local dest=t:GetAttribute("targetTile")
+	local dest=t:GetAttribute("targetTile") or u:GetAttribute("targetTile")
 	if type(dest)=="string" then
 		local dt=m:FindFirstChild(dest)
 		if dt and dt:IsA("BasePart") then return dt end
 	end
-	local cp=t:GetAttribute("currentPath")
+	local cp=t:GetAttribute("currentPath") or u:GetAttribute("currentPath")
 	if type(cp)=="string" and cp~="" then
 		local ok,arr=pcall(function() return Http:JSONDecode(cp) end)
 		if ok and type(arr)=="table" and #arr>0 then
@@ -951,75 +1005,88 @@ local function leadTile(t,u)
 	end
 	return t
 end
-local function blockOk(m,t)
-	if not t or not t.Parent then return false end
-	local ok2,reason=pcall(R.SC.GetDroneBlockReason,m,t)
-	return ok2 and reason==nil
+local function tileValidCached(m,t)
+	if not t or not t.Parent then return false,false end
+	local e=Valid[t]
+	local now=os.clock()
+	if e and now-e.t<1 then return e.ok,e.err end
+	local ok1,sel=pcall(R.SC.CanSelectTile,m,t)
+	local ok,errd=false,false
+	if not ok1 then errd=true
+	elseif not sel then ok=false
+	else
+		local ok2,reason=pcall(R.SC.GetDroneBlockReason,m,t)
+		if not ok2 then errd=true
+		elseif reason==nil then ok=true end
+	end
+	Valid[t]={ok=ok,err=errd,t=now}
+	return ok,errd
+end
+local function pruneValid()
+	local now=os.clock()
+	for k,v in pairs(Valid) do
+		if not k.Parent or now-v.t>5 then Valid[k]=nil end
+	end
 end
 local function drTarget(m,lvl)
 	if not R.SC then return nil end
-	local rng=drRange(lvl)
 	local byTile={}
 	if S.drMode=="build" then
 		local r=croot()
 		if r then for _,co in ipairs(r:GetChildren()) do for _,c in ipairs(cityList(co)) do local tn=c:GetAttribute("tileName") if tn then byTile[tostring(tn)]=c end end end end
-		local cand={}
-		for _,t in ipairs(enemyTiles(S.drWar)) do
+	end
+	local T=drRange(lvl)/24
+	local reqs={}
+	local citiesN=0
+	for _,t in ipairs(enemyTiles(S.drWar)) do
+		if S.drMode=="build" then
 			local c=byTile[t.Name]
 			if c then
 				local f=c:GetAttribute("factories")
 				f=type(f)=="number" and f or 0
-				if f>0 then cand[#cand+1]={t=t,f=f} end
+				if f>0 then
+					citiesN+=1
+					reqs[#reqs+1]={id=t,a=t.Name,b=t.Name,class=2,w=f}
+				end
 			end
-		end
-		table.sort(cand,function(a,b) return a.f>b.f end)
-		local reachable=0
-		for _,r2 in ipairs(cand) do
-			local d=nearestOwnDist(r2.t.Position)
-			if d<=rng then
-				reachable+=1
-				if blockOk(m,r2.t) then
-					S.drBuildMsg=""
-					return r2.t,2
+		else
+			local sea=t.Name:sub(1,3)=="Sea"
+			local dmg=drDamage(lvl,sea)
+			for _,u in ipairs(t:GetChildren()) do
+				local hp=unitHealth(u)
+				if type(hp)=="number" and hp>0 then
+					histPush(u,hp)
+					local slope=histSlope(u)
+					local pred=hp+slope*T
+					local leaving=isLeaving(u)
+					local losing=(slope<-0.5)
+					local killable=(pred<=dmg)
+					if not leaving and pred<=0.5 then S.hpPrev[u]=hp continue end
+					if S.drMode=="finish" and not killable and not leaving then S.hpPrev[u]=hp continue end
+					local predicted=leadTile(t,u)
+					local cls=leaving and 0 or (losing and 1 or 2)
+					S.hpPrev[u]=hp
+					reqs[#reqs+1]={id=u,a=predicted.Name,b=t.Name,class=cls,w=-pred}
 				end
 			end
 		end
-		S.drBuildMsg=(#cand>0 and reachable==0) and ("города есть, не достают (R=%d)"):format(rng) or ((#cand>0) and "все достижимые заняты/кулдаун" or "нет вражеских городов")
-		return nil
 	end
-	local cand={}
-	for _,t in ipairs(enemyTiles(S.drWar)) do
-		local sea=t.Name:sub(1,3)=="Sea"
-		local dmg=drDamage(lvl,sea)
-		local T=rng/24
-		for _,u in ipairs(t:GetChildren()) do
-			local hp=u:GetAttribute("health")
-			if type(hp)~="number" then hp=u:GetAttribute("shipHealth") end
-			if type(hp)=="number" and hp>0 then
-				histPush(u,hp)
-				local slope=histSlope(u)
-				local pred=hp+slope*T
-				local leaving=isLeaving(u)
-				local losing=(slope<-0.5)
-				local killable=(pred<=dmg)
-				if not leaving and pred<=0.5 then S.hpPrev[u]=hp continue end
-				if S.drMode=="finish" and not killable and not leaving then S.hpPrev[u]=hp continue end
-				local predicted=leadTile(t,u)
-				local chosen=nil
-				if predicted~=t and blockOk(m,predicted) then chosen=predicted
-				elseif blockOk(m,t) then chosen=t end
-				if not chosen then S.hpPrev[u]=hp continue end
-				local cls=leaving and 0 or (losing and 1 or 2)
-				local engaged=(u:GetAttribute("attackerCount") or 0)>0
-				local score=cls*1000+pred-(engaged and 100 or 0)-(killable and 50 or 0)
-				S.hpPrev[u]=hp
-				cand[#cand+1]={t=chosen,cls=cls,s=score}
-			end
-		end
+	S.drCities=citiesN
+	if #reqs==0 then return nil end
+	local picked,unknown=dispatch(reqs,1,function(name)
+		local mp=map()
+		local t=mp and mp:FindFirstChild(name)
+		if not t then return false end
+		local ok,errd=tileValidCached(m,t)
+		if errd then error("validate") end
+		return ok
+	end,true)
+	if #picked>0 then
+		local t=map():FindFirstChild(picked[1].addr)
+		if t then return t,picked[1].req.class end
 	end
-	if #cand==0 then return nil end
-	table.sort(cand,function(a,b) if a.cls~=b.cls then return a.cls<b.cls end return a.s<b.s end)
-	return cand[1].t,cand[1].cls
+	if #unknown>0 then return nil,unknown[1].class,true end
+	return nil
 end
 local function droneTick()
 	local m=me()
@@ -1027,24 +1094,31 @@ local function droneTick()
 	if not R.strike or not R.SC then setLabel(UI.drInfo,"нет UseStrike/StrikesCommon") return end
 	local lvl=drLevel(m)
 	local stock=drStock(m)
-	if lvl<1 then setLabel(UI.drInfo,"дроны не изучены") return end
-	if stock<1 then setLabel(UI.drInfo,("дронов 0 | ур %d"):format(lvl)) return end
-	local t,cls=drTarget(m,lvl)
+	if lvl<1 then setLabel(UI.drInfo,"дроны не изучены (Drones I)") return end
+	if stock<1 then setLabel(UI.drInfo,("дронов 0 | ур %d | фабрики на Drones"):format(lvl)) return end
+	if S.drWar and #Cache.war==0 then setLabel(UI.drInfo,("дронов %d | нет войн (ТОЛЬКО ВОЙНА)"):format(stock)) return end
+	local t,cls,hold=drTarget(m,lvl)
 	if not t then
-		setLabel(UI.drInfo,("дронов %d | ур %d | %s"):format(stock,lvl,S.drMode=="build" and S.drBuildMsg or "целей нет"))
+		if hold then
+			setLabel(UI.drInfo,("дронов %d | проверка цели зависла, жду"):format(stock))
+		elseif S.drMode=="build" then
+			setLabel(UI.drInfo,("дронов %d | городов %d | в радиусе 0"):format(stock,S.drCities))
+		else
+			setLabel(UI.drInfo,("дронов %d | ур %d | целей нет"):format(stock,lvl))
+		end
 		return
 	end
 	local ok,res,reason=callRemote(R.strike,{t,"drone"},5)
 	if ok and res and res[1]==true then
 		S.drFired+=1
-		S.drMsg=(cls==0 and "отступающий") or (cls==1 and "теряет HP") or (cls==2 and ("город "..t.Name)) or ("юнит "..t.Name)
+		S.drMsg=(cls==0 and "отступающий") or (cls==1 and "теряет HP") or (S.drMode=="build" and ("город "..t.Name)) or ("юнит "..t.Name)
 	else
 		S.drMsg=reason or "отказ"
 	end
 	setLabel(UI.drInfo,("дронов %d | ур %d | урон %d | пуск %d\n%s"):format(stock,lvl,drDamage(lvl,false),S.drFired,S.drMsg))
 end
 
--- ========== LOW HP (fix: fallback scan) ==========
+-- ========== LOW HP ==========
 local function lhDrop(u)
 	local e=S.lh[u]; if not e then return end
 	pcall(function() if e.bb then e.bb:Destroy() end end)
@@ -1065,34 +1139,30 @@ local function lhEdge()
 	h.Text="0"; h.TextColor3=C.txt; h.TextSize=10; h.Font=F.mono; h.ZIndex=21; h.Parent=f
 	return f
 end
-local function collectUnits(tiles)
+local function lhScan()
+	if #Cache.war+#Cache.own+#Cache.other==0 then fullScan() end
+	local tiles,merged
+	if S.lhOwn then
+		tiles=Cache.own
+	elseif S.lhWar and #Cache.war>0 then
+		tiles=Cache.war
+	else
+		merged=true
+		tiles={}
+		for _,t in ipairs(Cache.war) do tiles[#tiles+1]=t end
+		for _,t in ipairs(Cache.other) do tiles[#tiles+1]=t end
+	end
+	S.lhBig=(merged and #tiles>800) or false
 	local found={}
 	for _,t in ipairs(tiles or {}) do
 		for _,u in ipairs(t:GetChildren()) do
-			local hp=u:GetAttribute("health")
-			if type(hp)~="number" then hp=u:GetAttribute("shipHealth") end
+			local hp=unitHealth(u)
 			if type(hp)=="number" and hp>0 and hp<=S.lhThr then
-				local p=u:IsA("BasePart") and u or (u:IsA("Model") and (u.PrimaryPart or u:FindFirstChildWhichIsA("BasePart",true)))
+				local p=unitPart(u)
 				if p then found[#found+1]={u=u,h=hp,p=p} end
 			end
 		end
 	end
-	return found
-end
-local function lhScan()
-	local found={}
-	local src=""
-	if S.lhOwn then
-		found=collectUnits(Cache.own); src="свои"
-	else
-		local tiles=enemyTiles(S.lhWar)
-		found=collectUnits(tiles); src=S.lhWar and "война" or "все враги"
-		if #found==0 and S.lhWar then
-			found=collectUnits(enemyTiles(false))
-			if #found>0 then src="все враги (война не дала)" end
-		end
-	end
-	S.lhSrc=src
 	table.sort(found,function(a,b) return a.h<b.h end)
 	local keep={}
 	for i=1,math.min(#found,20) do
@@ -1111,7 +1181,7 @@ local function lhScan()
 	end
 	for u in pairs(S.lh) do if not keep[u] then lhDrop(u) end end
 	local n=0 for _ in pairs(S.lh) do n+=1 end
-	setLabel(UI.lhInfo,("%d целей (%s, hp<=%d)"):format(n,src,S.lhThr))
+	setLabel(UI.lhInfo,n.." целей"..((merged and S.lhWar) and " (войн нет — все)" or ""))
 end
 local atan2=math.atan2 or function(y,x) return math.atan(y,x) end
 local function updateEdges()
@@ -1145,7 +1215,7 @@ end
 UI.autoB.MouseButton1Click:Connect(function()
 	S.myOverride=""
 	local c=me()
-	if c then UI.myIn.Text=c.Name setLabel(UI.myInfo,"Я: "..c.Name)
+	if c then UI.myIn.Text=c.Name setLabel(UI.myInfo,"Я: "..c.Name.." · авто")
 	else UI.myIn.Text="" setLabel(UI.myInfo,"не найдено — впиши/КАРТА") end
 	dirty(); refreshIndex()
 end)
@@ -1178,8 +1248,8 @@ UI.maxB.MouseButton1Click:Connect(function()
 end)
 UI.defB.MouseButton1Click:Connect(function()
 	S.defOn=not S.defOn
-	chip(UI.defB,S.defOn)
-	UI.defB.Text=S.defOn and "ЗАЩИТА: ВКЛ" or "ЗАЩИТА: ВЫКЛ"
+	chip(UI.defB,S.defOn,C.amber)
+	UI.defB.Text=S.defOn and "ЗАЩ: ВКЛ" or "ЗАЩ: ВЫКЛ"
 end)
 UI.dirB.MouseButton1Click:Connect(function()
 	S.hlDir=(S.hlDir=="lt") and "gt" or "lt"
@@ -1219,7 +1289,7 @@ UI.lhB.MouseButton1Click:Connect(function()
 	S.lhOn=not S.lhOn
 	chip(UI.lhB,S.lhOn)
 	UI.lhB.Text=S.lhOn and "LOW HP: ВКЛ" or "LOW HP: ВЫКЛ"
-	if not S.lhOn then lhClear() setLabel(UI.lhInfo,"выкл") end
+	if S.lhOn then fullScan() else lhClear() setLabel(UI.lhInfo,"выкл") end
 end)
 UI.lhIn.FocusLost:Connect(function() S.lhThr=math.clamp(math.floor(tonumber(UI.lhIn.Text) or 35),1,100) UI.lhIn.Text=tostring(S.lhThr) dirty() end)
 UI.ownB.MouseButton1Click:Connect(function() S.lhOwn=not S.lhOwn chip(UI.ownB,S.lhOwn) dirty() end)
@@ -1235,8 +1305,7 @@ UI.stopB.MouseButton1Click:Connect(function()
 	chip(UI.farmB,false) UI.farmB.Text="ФАРМ: ВЫКЛ"
 	chip(UI.drB,false) UI.drB.Text="ДРОНЫ: ВЫКЛ"
 	chip(UI.lhB,false) UI.lhB.Text="LOW HP: ВЫКЛ"
-	chip(UI.accB,false)
-	chip(UI.defB,false) UI.defB.Text="ЗАЩИТА: ВЫКЛ"
+	chip(UI.accB,false); chip(UI.defB,false) UI.defB.Text="ЗАЩ: ВЫКЛ"
 	chip(UI.pickMyB,false) UI.pickMyB.Text="КАРТА"
 	chip(UI.pickFrB,false) UI.pickFrB.Text="КАРТА"
 	lhClear() clearMarks()
@@ -1256,7 +1325,7 @@ end)
 local edgeAcc=0
 track(RunS.Heartbeat:Connect(function(dt)
 	if not alive() then return end
-	scanStep()
+	if not (S.lhOn or S.drOn) then scanStep() end
 	edgeAcc+=dt
 	if edgeAcc>=1/15 then edgeAcc=0 updateEdges() end
 end))
@@ -1268,19 +1337,21 @@ task.spawn(function()
 end)
 task.spawn(function()
 	while alive() do
-		if S.defOn then pcall(defTick) end
-		task.wait(2)
-	end
-end)
-task.spawn(function()
-	while alive() do
 		if S.drOn then pcall(droneTick) end
+		pruneValid()
 		for k in pairs(S.hpPrev) do if not k.Parent then S.hpPrev[k]=nil end end
 		for k in pairs(S.hpHist) do if not k.Parent then S.hpHist[k]=nil end end
 		task.wait(S.drInt)
 	end
 end)
-task.spawn(function() while alive() do if S.lhOn then pcall(lhScan) end pcall(acceptScan) task.wait(0.5) end end)
+task.spawn(function()
+	while alive() do
+		if S.lhOn then pcall(lhScan) end
+		pcall(acceptScan)
+		task.wait(S.lhBig and 1 or 0.5)
+	end
+end)
+task.spawn(function() while alive() do if S.defOn then pcall(defTick) end task.wait(1.5) end end)
 task.spawn(function()
 	while alive() do
 		task.wait(0.25)
@@ -1299,13 +1370,15 @@ task.spawn(function()
 	while alive() do
 		task.wait(1)
 		pcall(refreshIndex)
+		if S.lhOn or S.drOn then pcall(fullScan) end
 		pcall(function()
 			local m=me()
 			if m then
-				local tf,tq=0,0
-				for _,c in ipairs(cityList(m)) do local _,f,q=prog(c) tf+=f tq+=q end
-				if S.myOverride=="" or (labelCache[UI.myInfo] or ""):sub(1,2)=="Я:" then
-					setLabel(UI.myInfo,("Я: %s | заводы %d+%d | $%d"):format(m.Name,tf,tq,math.floor(attr(m,"money"))))
+				if S.myOverride=="" then
+					if UI.myIn.Text=="" then UI.myIn.Text=m.Name end
+					local tf,tq=0,0
+					for _,c in ipairs(cityList(m)) do local _,f,q=prog(c) tf+=f tq+=q end
+					setLabel(UI.myInfo,("Я: %s · авто | заводы %d+%d | $%d"):format(m.Name,tf,tq,math.floor(attr(m,"money"))))
 				end
 			end
 			for _,rec in ipairs(S.marks) do
@@ -1321,7 +1394,7 @@ task.spawn(function()
 	end
 end)
 refreshIndex()
-print("HH LITE V28 OK")
+print("HH LITE V31 OK")
 end
 local ok,err=pcall(main)
-if not ok then warn("HH LITE V28 ERR: "..tostring(err)) end
+if not ok then warn("HH LITE V31 ERR: "..tostring(err)) end
