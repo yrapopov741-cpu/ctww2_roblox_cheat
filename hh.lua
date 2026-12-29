@@ -1,5 +1,5 @@
--- HH lite v21 · timeout remotes · batch pending · slice scan · 15Hz markers · hold steppers · cfg save
-print("HH LITE V21 START")
+-- HH lite v28 · lowhp fallback · build-mode reachable max-factories · auto defenses
+print("HH LITE V28 START")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
 local UIS=game:GetService("UserInputService")
@@ -16,29 +16,29 @@ local function track(c) table.insert(_G.__HH_C,c) return c end
 for _,g in ipairs(_G.__HH_W or {}) do pcall(function() g:Destroy() end) end
 _G.__HH_W={}
 local function regW(g) table.insert(_G.__HH_W,g) return g end
-for _,n in ipairs({"HH_LITE","HH_LOWHP","HH_AUTODRONE","HH_DRONEDBG","HH_MEGADUMP"}) do local g=PG:FindFirstChild(n) if g then g:Destroy() end end
+for _,n in ipairs({"HH_LITE","HH_LOWHP","HH_AUTODRONE","HH_DRONEDBG","HH_MEGADUMP","HH_PROBE"}) do local g=PG:FindFirstChild(n) if g then g:Destroy() end end
 
 local function main()
 local C={bg=Color3.fromRGB(18,20,26),sur=Color3.fromRGB(26,29,38),btn=Color3.fromRGB(38,42,54),line=Color3.fromRGB(58,64,80),txt=Color3.fromRGB(226,232,240),mut=Color3.fromRGB(140,150,168),amber=Color3.fromRGB(224,175,104),mint=Color3.fromRGB(126,196,152),red=Color3.fromRGB(200,110,110),dark=Color3.fromRGB(18,20,26)}
 local F={mono=Enum.Font.RobotoMono,med=Enum.Font.GothamMedium,bold=Enum.Font.GothamBold}
-local S={farmOn=false,farmMode="chaos",limN=7,limitMax=false,form=1,formLocked=false,probeIdx=0,probeDead={},probeWatch=nil,
-sent=0,grown=0,lastReason="",stopAll=false,myOverride="",friend="",
-sel={},marks={},press=0,hlCnt=50,reqMode=1,giveMode=1,money="",wl="",
+local S={farmOn=false,farmMode="chaos",limit=7,form=1,formLocked=false,sent=0,grown=0,pend={},lastReason="",stopAll=false,
+myOverride="",sel={},marks={},pool={},press=0,hlThr=7,hlCnt=50,hlDir="lt",giveMode=1,money="",wl="",
 busy=false,accOn=false,accepted={},
-drOn=false,drInt=2,drMode="finish",drWar=true,drFired=0,drMsg="",hpPrev={},
-lhOn=false,lhThr=35,lhOwn=false,lhWar=true,lh={},pick=nil,lastTile=nil,dirty=false}
-local R={buyF=nil,sendT=nil,respT=nil,strike=nil,SC=nil}
+drOn=false,drInt=2,drMode="finish",drWar=true,drFired=0,drMsg="",hpPrev={},hpHist={},drBuildMsg="",
+lhOn=false,lhThr=35,lhOwn=false,lhWar=true,lh={},lhSrc="",pick=nil,lastTile=nil,dirty=false,
+defOn=false,defTarget=2,defForm=1,defLocked=false,defSent=0,defMsg=""}
+local R={buyF=nil,sendT=nil,respT=nil,strike=nil,SC=nil,defF=nil}
 local UI={ctrls={}}
-local Cache={list={},cursor=0,own={},war={},other={},bOwn={},bWar={},bOther={},idx={},warKeys={},myKey=nil,mapCount=0}
+local Cache={list={},cursor=0,own={},war={},other={},bOwn={},bWar={},bOther={},ownPos={},idx={},warKeys={},myKey=nil,mapCount=0}
 local Pend={objs={}}
-
+local labelCache={}
+local function setLabel(l,txt) if labelCache[l]~=txt then labelCache[l]=txt l.Text=txt end end
 local function set(i,p,v) pcall(function() i[p]=v end) end
 local function cor(p,r) pcall(function() local c=Instance.new("UICorner") c.CornerRadius=UDim.new(0,r or 6) c.Parent=p end) end
 local function stk(p,c) pcall(function() local s=Instance.new("UIStroke") s.Color=c or C.line s.Thickness=1 s.ApplyStrokeMode=Enum.ApplyStrokeMode.Border s.Parent=p end) end
 local function chip(b,on,col) set(b,"BackgroundColor3",on and (col or C.mint) or C.btn) set(b,"TextColor3",on and C.dark or C.txt) end
 local function dirty() S.dirty=true end
 
--- ========== universal remote call ==========
 local function callRemote(r,args,timeout)
 	if typeof(r)~="Instance" then return false,nil,"нет remote" end
 	local n=args.n or #args
@@ -76,10 +76,22 @@ task.spawn(function()
 	pcall(function() R.respT=RS:WaitForChild("Diplomacy",6):WaitForChild("TreatyResponse",6) end)
 	pcall(function() R.strike=RS:WaitForChild("Strikes",6):WaitForChild("UseStrike",6) end)
 	pcall(function() R.SC=require(RS:WaitForChild("Common",6):WaitForChild("StrikesCommon",6)) end)
-	if not R.buyF then pcall(function() local hit local function scan(o,d) if d>3 or hit then return end for _,ch in ipairs(o:GetChildren()) do if ch.Name=="PurchaseFactory" then hit=ch return end scan(ch,d+1) end end scan(RS,0) R.buyF=hit end) end
+	pcall(function()
+		local hit=nil
+		local function scan(o,d)
+			if d>3 or hit then return end
+			for _,ch in ipairs(o:GetChildren()) do
+				local n=ch.Name
+				if (ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction")) and (n:find("Defen") or n:find("defen") or n:find("Fort") or n:find("Bunker")) then hit=ch return end
+				scan(ch,d+1)
+			end
+		end
+		scan(RS,0)
+		R.defF=hit
+	end)
+	if not R.buyF then pcall(function() local hit=nil local function scan(o,d) if d>3 or hit then return end for _,ch in ipairs(o:GetChildren()) do if ch.Name=="PurchaseFactory" then hit=ch return end scan(ch,d+1) end end scan(RS,0) R.buyF=hit end) end
 end)
 
--- ========== world ==========
 local function croot() return RS:FindFirstChild("Countries") end
 local function map() return workspace:FindFirstChild("Map") end
 local function col(c) if not c then return nil end local ok,v=pcall(function() return c:GetAttribute("color") end) if ok and typeof(v)=="Color3" then return v end end
@@ -99,9 +111,24 @@ local function findCountry(name)
 	return nil
 end
 local function me()
-	if S.myOverride~="" then local c=findCountry(S.myOverride) if c then return c end end
+	local r=croot()
+	if S.myOverride~="" and r then local c=r:FindFirstChild(S.myOverride) if c then return c end end
 	local ov=plr:FindFirstChild("Country")
 	if ov and ov.Value then return ov.Value end
+	local top=PG:FindFirstChild("TopScreen")
+	if top and r then
+		local best,f=nil,nil
+		pcall(function() for _,d in ipairs(top:GetDescendants()) do
+			if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
+				local o1,t=pcall(function() return d.Text end) local o2,y=pcall(function() return d.AbsolutePosition.Y end)
+				if o1 and o2 and type(t)=="string" and y>=0 and y<200 then
+					local c=r:FindFirstChild(t:match("^%s*(.-)%s*$"))
+					if c and (not best or y<best) then best=y f=c end
+				end
+			end
+		end end)
+		if f then return f end
+	end
 	return nil
 end
 local function cityList(co)
@@ -148,7 +175,7 @@ end
 local function scanStep()
 	local mp=map()
 	if not mp then return end
-	if #Cache.list==0 or Cache.mapCount~= #mp:GetChildren() then
+	if #Cache.list==0 or Cache.mapCount~=#mp:GetChildren() then
 		Cache.list=mp:GetChildren()
 		Cache.mapCount=#Cache.list
 		Cache.cursor=0
@@ -171,6 +198,8 @@ local function scanStep()
 		if os.clock()-t0>0.0015 then return end
 	end
 	Cache.own=Cache.bOwn;Cache.war=Cache.bWar;Cache.other=Cache.bOther
+	Cache.ownPos={}
+	for _,t in ipairs(Cache.own) do Cache.ownPos[#Cache.ownPos+1]=t.Position end
 	Cache.bOwn={};Cache.bWar={};Cache.bOther={}
 	Cache.cursor=0
 end
@@ -181,8 +210,15 @@ local function enemyTiles(warOnly)
 	for _,t in ipairs(Cache.other) do out[#out+1]=t end
 	return out
 end
+local function nearestOwnDist(pos)
+	local best=nil
+	for _,p in ipairs(Cache.ownPos) do
+		local d=(p-pos).Magnitude
+		if not best or d<best then best=d end
+	end
+	return best or math.huge
+end
 
--- ========== pending (per batch) ==========
 local TTL,DIP=4,2.5
 local function pstate(c)
 	local s=Pend.objs[c]
@@ -242,15 +278,14 @@ local function sentPending(b,n)
 end
 local function cancelPending(b) if b then b.n=0 end end
 
--- ========== config ==========
 local CFG="hh_lite_cfg.json"
 local canFile=(typeof(writefile)=="function" and typeof(readfile)=="function")
 local function saveCfg()
 	if not canFile then return end
 	pcall(function()
-		writefile(CFG,Http:JSONEncode({my=S.myOverride,fr=S.friend,lim=S.limN,max=S.limitMax,mode=S.farmMode,
-		cnt=S.hlCnt,req=S.reqMode,give=S.giveMode,money=S.money,wl=S.wl,
-		drInt=S.drInt,drMode=S.drMode,drWar=S.drWar,lhThr=S.lhThr,lhOwn=S.lhOwn,lhWar=S.lhWar}))
+		writefile(CFG,Http:JSONEncode({my=S.myOverride,fr=S.friend,lim=S.limit,mode=S.farmMode,
+		cnt=S.hlCnt,thr=S.hlThr,dir=S.hlDir,give=S.giveMode,money=S.money,wl=S.wl,
+		drInt=S.drInt,drMode=S.drMode,drWar=S.drWar,lhThr=S.lhThr,lhOwn=S.lhOwn,lhWar=S.lhWar,defT=S.defTarget}))
 	end)
 end
 local function loadCfg()
@@ -260,19 +295,20 @@ local function loadCfg()
 		local d=Http:JSONDecode(readfile(CFG))
 		if type(d)~="table" then return end
 		S.myOverride=d.my or S.myOverride; S.friend=d.fr or S.friend
-		S.limN=d.lim or S.limN; S.limitMax=d.max==true; S.farmMode=d.mode or S.farmMode
-		S.hlCnt=d.cnt or S.hlCnt; S.reqMode=d.req or S.reqMode; S.giveMode=d.give or S.giveMode
+		S.limit=d.lim or S.limit; S.farmMode=d.mode or S.farmMode
+		S.hlCnt=d.cnt or S.hlCnt; S.hlThr=d.thr or S.hlThr; S.hlDir=d.dir or S.hlDir
+		S.giveMode=d.give or S.giveMode
 		S.money=d.money or S.money; S.wl=d.wl or S.wl
 		S.drInt=d.drInt or S.drInt; S.drMode=d.drMode or S.drMode
 		if d.drWar~=nil then S.drWar=d.drWar==true end
 		S.lhThr=d.lhThr or S.lhThr
 		if d.lhOwn~=nil then S.lhOwn=d.lhOwn==true end
 		if d.lhWar~=nil then S.lhWar=d.lhWar==true end
+		S.defTarget=d.defT or S.defTarget
 	end)
 end
 loadCfg()
 
--- ========== UI ==========
 local sg=Instance.new("ScreenGui"); sg.Name="HH_LITE"
 set(sg,"ResetOnSpawn",false); set(sg,"DisplayOrder",999998); set(sg,"IgnoreGuiInset",true); set(sg,"ZIndexBehavior",Enum.ZIndexBehavior.Global)
 sg.Parent=PG
@@ -282,7 +318,7 @@ set(UI.pill,"BackgroundColor3",C.bg); set(UI.pill,"Text","HH"); set(UI.pill,"Tex
 set(UI.pill,"AutoButtonColor",false); set(UI.pill,"Active",true); set(UI.pill,"ZIndex",60); UI.pill.Parent=sg
 cor(UI.pill,8); stk(UI.pill,C.amber)
 UI.panel=Instance.new("Frame")
-set(UI.panel,"Size",UDim2.fromOffset(286,272)); set(UI.panel,"AnchorPoint",Vector2.new(0,0))
+set(UI.panel,"Size",UDim2.fromOffset(286,300)); set(UI.panel,"AnchorPoint",Vector2.new(0,0))
 set(UI.panel,"BackgroundColor3",C.bg); set(UI.panel,"BackgroundTransparency",0.03); set(UI.panel,"Active",true); set(UI.panel,"ClipsDescendants",true); set(UI.panel,"ZIndex",30); UI.panel.Parent=sg
 cor(UI.panel,10); stk(UI.panel,C.line)
 UI.head=Instance.new("Frame")
@@ -392,17 +428,18 @@ local a1=row(UI.pages[1],26); UI.myIn=I(a1,0.52,S.myOverride,"моя стран�
 UI.myInfo=L(UI.pages[1],16)
 local a2=row(UI.pages[1],28); UI.farmB=B(a2,0.5,"ФАРМ: ВЫКЛ"); UI.modeB=B(a2,0.5,S.farmMode=="chaos" and "ХАОС" or "ТИХО",10)
 local a3=row(UI.pages[1],26); LB(a3,0.22,"ЛИМИТ")
-UI.limIn,UI.limRefresh=mkStep(a3,0.56,1,50,function() return S.limN end,function(v) S.limN=v S.limitMax=false chip(UI.maxB,false,C.amber) UI.maxB.Text="MAX" end)
+UI.limIn=mkStep(a3,0.56,1,50,function() return S.limit end,function(v) S.limit=v end)
 UI.maxB=B(a3,0.22,"MAX",10)
+local a4=row(UI.pages[1],26); UI.defB=B(a4,0.5,"ЗАЩИТА: ВЫКЛ",10); LB(a4,0.14,"ДО"); UI.defIn=mkStep(a4,0.36,0,5,function() return S.defTarget end,function(v) S.defTarget=v end)
 UI.farmInfo=L(UI.pages[1],30)
 -- ДРУГ
 local b1=row(UI.pages[2],26); UI.friendIn=I(b1,0.72,S.friend,"страна друга"); UI.pickFrB=B(b1,0.28,"КАРТА",10)
-local b2=row(UI.pages[2],26); LB(b2,0.22,"ГОР"); UI.cntIn=mkStep(b2,0.78,1,500,function() return S.hlCnt end,function(v) S.hlCnt=v end)
-local b3=row(UI.pages[2],28); UI.hlB=B(b3,0.5,"ПОДСВЕТ"); UI.clrB=B(b3,0.5,"СНЯТЬ")
-local REQ_TXT={"ВЗЯТЬ: ВСЁ","ВЗЯТЬ: ГОРОДА","ВЗЯТЬ: СУША"}
+local b2=row(UI.pages[2],26); LB(b2,0.22,"ГОР"); UI.cntIn=mkStep(b2,0.56,1,500,function() return S.hlCnt end,function(v) S.hlCnt=v end)
+UI.dirB=B(b2,0.22,S.hlDir=="lt" and "<" or ">",14)
+local b3=row(UI.pages[2],26); LB(b3,0.22,"ЗАВ"); UI.thrIn=mkStep(b3,0.56,0,60,function() return S.hlThr end,function(v) S.hlThr=v end)
+local b4=row(UI.pages[2],28); UI.hlB=B(b4,0.5,"ПОДСВЕТ"); UI.clrB=B(b4,0.5,"СНЯТЬ")
 local GIVE_TXT={"ОТДАТЬ: ВСЁ","ОТДАТЬ: ГОРОДА","ОТДАТЬ: СУША"}
-local b4=row(UI.pages[2],26); UI.reqModeB=B(b4,0.5,REQ_TXT[S.reqMode],10); UI.giveModeB=B(b4,0.5,GIVE_TXT[S.giveMode],10)
-local b5=row(UI.pages[2],26); UI.monIn=I(b5,1,S.money,"деньги (пусто=90%)")
+local b5=row(UI.pages[2],26); UI.giveModeB=B(b5,0.4,GIVE_TXT[S.giveMode],10); UI.monIn=I(b5,0.6,S.money,"деньги (пусто=90%)")
 local b6=row(UI.pages[2],28); UI.reqB=B(b6,0.5,"ЗАПРОС"); UI.giveB=B(b6,0.5,"ОТДАТЬ")
 UI.trInfo=L(UI.pages[2],18)
 local b7=row(UI.pages[2],26); UI.wlIn=I(b7,0.64,S.wl,"принятие от (,)"); UI.accB=B(b7,0.36,"ПРИЁМ",10)
@@ -418,10 +455,10 @@ UI.lhInfo=L(UI.pages[4],16)
 local h3=row(UI.pages[4],28); UI.stopB=B(h3,1,"СТОП ВСЁ"); set(UI.stopB,"TextColor3",C.red)
 setTab(1)
 chip(UI.modeB,S.farmMode=="chaos",C.amber); chip(UI.warB,S.drWar,C.amber); chip(UI.lhWarB,S.lhWar,C.amber)
-chip(UI.ownB,S.lhOwn); chip(UI.accB,S.accOn); chip(UI.reqModeB,S.reqMode~=1,C.amber); chip(UI.giveModeB,S.giveMode~=1,C.amber)
-if S.limitMax then UI.limIn.Text="MAX" chip(UI.maxB,true,C.amber) UI.maxB.Text="MAX ✓" end
+chip(UI.ownB,S.lhOwn); chip(UI.accB,S.accOn); chip(UI.giveModeB,S.giveMode~=1,C.amber)
+chip(UI.dirB,S.hlDir=="gt",C.amber)
 
--- ========== drag (head only) ==========
+-- ========== drag ==========
 local D={obj=nil,input=nil,moved=false,start=nil,base=nil}
 local function rect(p,o) if not o or not o.Visible then return false end local a,s=o.AbsolutePosition,o.AbsoluteSize return p.X>=a.X and p.X<=a.X+s.X and p.Y>=a.Y and p.Y<=a.Y+s.Y end
 local cam=workspace.CurrentCamera
@@ -437,7 +474,12 @@ track(UIS.InputBegan:Connect(function(i)
 	if t~=Enum.UserInputType.Touch and t~=Enum.UserInputType.MouseButton1 then return end
 	if D.input then return end
 	local p=Vector2.new(i.Position.X,i.Position.Y)
-	if not UI.panel.Visible or not rect(p,UI.head) or rect(p,UI.hide) then return end
+	if not UI.panel.Visible or not rect(p,UI.panel) then return end
+	if rect(p,UI.hide) then return end
+	if not rect(p,UI.head) then
+		for _,c in ipairs(UI.ctrls) do if rect(p,c) then return end end
+		for _,pg2 in ipairs(UI.pages) do if pg2.Visible and rect(p,pg2) then return end end
+	end
 	local ap=UI.panel.AbsolutePosition
 	set(UI.panel,"AnchorPoint",Vector2.new(0,0)); set(UI.panel,"Position",UDim2.fromOffset(ap.X,ap.Y))
 	D.obj,D.input,D.moved=UI.panel,i,false
@@ -465,33 +507,59 @@ UI.hide.MouseButton1Click:Connect(function() UI.panel.Visible=false syncPill() e
 task.defer(function() UI.panel.Position=UDim2.fromOffset(math.max(8,vp.X-296),60) syncPill() end)
 
 -- ========== markers ==========
+local function newMarker(tag,strokeCol)
+	local b=Instance.new("BillboardGui")
+	b.Name=tag or "HH_CITY"
+	b.AlwaysOnTop=true; b.Active=false; b.LightInfluence=0
+	b.StudsOffsetWorldSpace=Vector3.new(0,3,0); set(b,"ResetOnSpawn",false); b.Parent=sg
+	local f=Instance.new("Frame"); f.Name="Bg"; f.Size=UDim2.fromScale(1,1); f.BackgroundColor3=C.bg; f.BackgroundTransparency=0.2; f.BorderSizePixel=0; f.Active=false; f.Parent=b
+	cor(f,5); stk(f,strokeCol or C.amber)
+	local t=Instance.new("TextLabel"); t.Name="V"; t.Size=UDim2.fromScale(1,1); t.BackgroundTransparency=1; t.Text=""
+	t.TextColor3=C.txt; t.TextSize=11; t.Font=F.mono; t.Active=false; t.Parent=f
+	regW(b); return b
+end
 local function marker(adornee,text,size,tag,strokeCol)
 	if not adornee or not adornee.Parent then return nil end
-	local ok,g=pcall(function()
-		local b=Instance.new("BillboardGui")
-		b.Name=tag or "HH_CITY"
-		b.Adornee=adornee; b.Size=size or UDim2.fromOffset(46,22); b.AlwaysOnTop=true; b.Active=false; b.LightInfluence=0
-		b.StudsOffsetWorldSpace=Vector3.new(0,3,0); set(b,"ResetOnSpawn",false); b.Parent=sg
-		local f=Instance.new("Frame"); f.Name="Bg"; f.Size=UDim2.fromScale(1,1); f.BackgroundColor3=C.bg; f.BackgroundTransparency=0.2; f.BorderSizePixel=0; f.Active=false; f.Parent=b
-		cor(f,5); stk(f,strokeCol or C.amber)
-		local t=Instance.new("TextLabel"); t.Name="V"; t.Size=UDim2.fromScale(1,1); t.BackgroundTransparency=1; t.Text=text
-		t.TextColor3=C.txt; t.TextSize=11; t.Font=F.mono; t.Active=false; t.Parent=f
-		regW(b); return b
-	end)
-	return ok and g or nil
+	tag=tag or "HH_CITY"
+	local pool=S.pool[tag]
+	local b
+	if tag=="HH_CITY" and pool and #pool>0 then
+		b=table.remove(pool)
+	else
+		b=newMarker(tag,strokeCol)
+	end
+	b.Adornee=adornee; b.Size=size or UDim2.fromOffset(66,24); b.Enabled=true
+	local f=b:FindFirstChild("Bg")
+	if f then local s=f:FindFirstChildOfClass("UIStroke") if s then s.Color=strokeCol or C.amber end end
+	local v=f and f:FindFirstChild("V")
+	if v then v.Text=text end
+	return b
 end
-local function sweepSG(tag) for _,ch in ipairs(sg:GetChildren()) do if ch.Name==tag then pcall(function() ch:Destroy() end) end end end
+local function releaseMarker(b,tag)
+	if not b then return end
+	tag=tag or "HH_CITY"
+	if tag=="HH_CITY" then
+		b.Enabled=false; b.Adornee=nil
+		S.pool[tag]=S.pool[tag] or {}
+		table.insert(S.pool[tag],b)
+	else
+		pcall(function() b:Destroy() end)
+	end
+end
+local function sweepSG(tag) for _,ch in ipairs(sg:GetChildren()) do if ch.Name==tag then pcall(function() ch:Destroy() end) end end S.pool[tag]=nil end
 local function clearMarks()
-	for _,m in ipairs(S.marks) do pcall(function() m.gui:Destroy() end) end
+	for _,m in ipairs(S.marks) do releaseMarker(m.gui,"HH_CITY") end
 	S.marks={}; S.sel={}
-	sweepSG("HH_CITY")
 end
-local function markText(c) local _,f,q=prog(c) return q>0 and (f.."+"..q) or tostring(f) end
+local function markText(c)
+	local _,f,q=prog(c)
+	return (q>0 and (f.."+"..q) or tostring(f)).."/"..cmax(c)
+end
 local function highlight()
 	local ok,err=pcall(function()
 		clearMarks()
 		local f=findCountry(UI.friendIn.Text)
-		if not f then UI.trInfo.Text="нет страны друга" return end
+		if not f then setLabel(UI.trInfo,"нет страны друга") return end
 		local fk=ckey(col(f))
 		local list={}
 		for _,c in ipairs(cityList(f)) do
@@ -503,24 +571,32 @@ local function highlight()
 				end
 			end
 		end
-		table.sort(list,function(a,b) return a.e<b.e end)
-		S.press+=1
-		local n=math.min(S.hlCnt,#list)
-		local drawn=0
-		if n>0 then
-			local off=((S.press-1)*n)%#list
-			for i=0,n-1 do
-				local r=list[(off+i)%#list+1]
-				local g=marker(r.t,markText(r.c))
-				if g then S.marks[#S.marks+1]={gui=g,city=r.c}; S.sel[#S.sel+1]=r.c; drawn+=1 end
-			end
+		local lt=S.hlDir=="lt"
+		local cand={}
+		for _,r in ipairs(list) do
+			if (lt and r.e<S.hlThr) or (not lt and r.e>S.hlThr) then cand[#cand+1]=r end
 		end
-		UI.trInfo.Text=("подсвет %d/%d #%d"):format(drawn,#list,S.press)
+		local sign=lt and "<" or ">"
+		if #cand==0 then
+			setLabel(UI.trInfo,("нет городов (зав %s%d) из %d"):format(sign,S.hlThr,#list))
+			return
+		end
+		table.sort(cand,function(a,b) if lt then return a.e<b.e else return a.e>b.e end end)
+		S.press+=1
+		local n=math.min(S.hlCnt,#cand)
+		local drawn=0
+		local off=((S.press-1)*n)%#cand
+		for i=0,n-1 do
+			local r=cand[(off+i)%#cand+1]
+			local g=marker(r.t,markText(r.c))
+			if g then S.marks[#S.marks+1]={gui=g,city=r.c}; S.sel[#S.sel+1]=r.c; drawn+=1 end
+		end
+		setLabel(UI.trInfo,("подсвет %d/%d (зав %s%d) #%d"):format(drawn,#list,sign,S.hlThr,S.press))
 	end)
-	if not ok then UI.trInfo.Text="ERR: "..tostring(err) end
+	if not ok then setLabel(UI.trInfo,"ERR: "..tostring(err)) end
 end
 
--- ========== pick country by tap ==========
+-- ========== pick ==========
 local function countryOfTile(t)
 	if not t then return nil end
 	local ok,tc=pcall(function() return t.Color end)
@@ -540,7 +616,7 @@ local function armPick(which)
 	chip(UI.pickMyB,S.pick=="my",C.amber); UI.pickMyB.Text=(S.pick=="my") and "ЖМИ ТАЙЛ" or "КАРТА"
 	chip(UI.pickFrB,S.pick=="friend",C.amber); UI.pickFrB.Text=(S.pick=="friend") and "ЖМИ ТАЙЛ" or "КАРТА"
 	if S.pick then
-		if which=="my" then UI.myInfo.Text="тапни тайл своей страны" else UI.trInfo.Text="тапни тайл страны друга" end
+		if which=="my" then setLabel(UI.myInfo,"тапни тайл своей страны") else setLabel(UI.trInfo,"тапни тайл страны друга") end
 	end
 end
 local function resolvePick(tn)
@@ -548,13 +624,13 @@ local function resolvePick(tn)
 	local t=m and m:FindFirstChild(tostring(tn))
 	local c=countryOfTile(t)
 	if not c then
-		if S.pick=="my" then UI.myInfo.Text="тайл без владельца" else UI.trInfo.Text="тайл без владельца" end
+		if S.pick=="my" then setLabel(UI.myInfo,"тайл без владельца") else setLabel(UI.trInfo,"тайл без владельца") end
 		return
 	end
 	if S.pick=="my" then
-		S.myOverride=c.Name; UI.myIn.Text=c.Name; UI.myInfo.Text="Я: "..c.Name
+		S.myOverride=c.Name; UI.myIn.Text=c.Name; setLabel(UI.myInfo,"Я: "..c.Name)
 	else
-		S.friend=c.Name; UI.friendIn.Text=c.Name; UI.trInfo.Text="друг: "..c.Name
+		S.friend=c.Name; UI.friendIn.Text=c.Name; setLabel(UI.trInfo,"друг: "..c.Name)
 	end
 	dirty()
 	S.pick=nil
@@ -578,7 +654,7 @@ local function probeForm(c)
 			local ok,res,reason=callRemote(R.buyF,buyArgs(c,shape),4)
 			S.sent+=1
 			if ok and res and res[1]==true then
-				sentPending(b,1); S.form=shape; S.formLocked=true; S.lastReason=""
+				sentPending(b,1); S.form=shape; S.formLocked=true; S.lastReason=""; S.grown+=1
 				return
 			end
 			cancelPending(b)
@@ -594,7 +670,7 @@ local function probeForm(c)
 	if w then
 		if os.clock()-w.t<1 then return end
 		if prog(w.c)>w.base then
-			S.form=w.shape; S.formLocked=true; S.lastReason=""; S.probeWatch=nil
+			S.form=w.shape; S.formLocked=true; S.lastReason=""; S.probeWatch=nil; S.grown+=1
 		else
 			S.probeDead[w.shape]=true; S.probeWatch=nil
 			if S.probeDead[1] and S.probeDead[2] and S.probeDead[3] then
@@ -616,28 +692,28 @@ local function probeForm(c)
 end
 local function farmTick()
 	local m=me()
-	if not m then UI.farmInfo.Text="нет страны — УЗНАТЬ/КАРТА" return end
-	if not R.buyF then UI.farmInfo.Text="нет remote заводов" return end
-	local lim=S.limitMax and 999 or S.limN
-	local list,need={},0
+	if not m then setLabel(UI.farmInfo,"нет страны — УЗНАТЬ/КАРТА") return end
+	if not R.buyF then setLabel(UI.farmInfo,"нет remote заводов") return end
+	local lim=(S.limit=="max") and 999 or S.limit
+	local list,needTotal={},0
 	for _,c in ipairs(cityList(m)) do
 		if not isCap(c) then
 			local eff=prog(c)
 			local want=math.min(lim,cmax(c))-eff-pendingOf(c,eff)
-			if want>0 then list[#list+1]={c=c,want=want}; need+=want end
+			if want>0 then list[#list+1]={c=c,want=want}; needTotal+=want end
 		end
 	end
 	if #list==0 then
-		UI.farmInfo.Text=("в лимите %s | отправ %d | рост %d"):format(S.limitMax and "MAX" or tostring(S.limN),S.sent,S.grown)
+		setLabel(UI.farmInfo,("в лимите %s | отправ %d | рост %d"):format(tostring(S.limit),S.sent,S.grown))
 		return
 	end
 	local price=tech(m,"factoryPrice",1000)
 	local mp=tech(m,"factoryManpowerPrice",100)
-	if attr(m,"money")<price then UI.farmInfo.Text=("мало денег: %d < %d"):format(math.floor(attr(m,"money")),price) return end
-	if attr(m,"manpower")<mp then UI.farmInfo.Text=("мало manpower: %d < %d"):format(math.floor(attr(m,"manpower")),mp) return end
+	if attr(m,"money")<price then setLabel(UI.farmInfo,("мало денег: %d < %d"):format(math.floor(attr(m,"money")),price)) return end
+	if attr(m,"manpower")<mp then setLabel(UI.farmInfo,("мало manpower: %d < %d"):format(math.floor(attr(m,"manpower")),mp)) return end
 	if not S.formLocked then
 		probeForm(list[1].c)
-		UI.farmInfo.Text=("калибр f%d | %s"):format(S.form,S.lastReason)
+		setLabel(UI.farmInfo,("калибр f%d | %s"):format(S.form,S.lastReason))
 		return
 	end
 	local isRF=R.buyF:IsA("RemoteFunction")
@@ -672,10 +748,53 @@ local function farmTick()
 			task.spawn(function() doCity(it,it.want) end)
 		end
 	end
-	UI.farmInfo.Text=("осталось %d | отправ %d | рост %d | f%d %s%s"):format(need,S.sent,S.grown,S.form,isRF and "RF" or "RE",S.lastReason~="" and (" | "..S.lastReason) or "")
+	setLabel(UI.farmInfo,("осталось %d | отправ %d | рост %d | f%d %s%s"):format(needTotal,S.sent,S.grown,S.form,isRF and "RF" or "RE",S.lastReason~="" and (" | "..S.lastReason) or ""))
+end
+
+-- ========== defenses ==========
+local function defTick()
+	local m=me()
+	if not m then S.defMsg="нет страны" return end
+	if not R.defF then S.defMsg="remote защиты не найден" return end
+	local isRF=R.defF:IsA("RemoteFunction")
+	local done=0
+	for _,c in ipairs(cityList(m)) do
+		local d=attr(c,"defenses")
+		if d<S.defTarget then
+			local before=d
+			local ok,res,reason
+			if S.defLocked then
+				if S.defForm==1 then ok,res,reason=callRemote(R.defF,{c},4) else ok,res,reason=callRemote(R.defF,{c.Name},4) end
+			else
+				ok,res,reason=callRemote(R.defF,{c},4)
+				if not (ok and res and res[1]==true) then
+					ok,res,reason=callRemote(R.defF,{c.Name},4)
+					if ok and res and res[1]==true then S.defForm=2 end
+				else S.defForm=1 end
+				S.defLocked=true
+			end
+			S.defSent+=1
+			if ok and (not isRF or (res and res[1]==true)) then
+				task.wait(0.3)
+				if attr(c,"defenses")>before then done+=1 end
+			else
+				S.defMsg=reason or "отказ"
+				local lw=(reason or ""):lower()
+				if lw:find("money") or lw:find("manpower") then break end
+			end
+		end
+	end
+	if done>0 then S.defMsg="+"..done end
 end
 
 -- ========== treaties ==========
+local function friendMoney(f)
+	for _,k in ipairs({"money","Money","treasury","cash","balance"}) do
+		local ok,v=pcall(function() return f:GetAttribute(k) end)
+		if ok and type(v)=="number" and v>0 then return v end
+	end
+	return 0
+end
 local function emptyTiles(co)
 	local out,m={},map()
 	local k=ckey(col(co))
@@ -700,49 +819,37 @@ local function parseNum(v)
 	return n*(mult or 1)
 end
 local function sendTreaty(f,data)
-	local ok,res=callRemote(R.sendT,{f,data},6)
-	return ok and res and res[1]==true
+	local ok,res,reason=callRemote(R.sendT,{f,data},8)
+	if ok and res and res[1]==true then return true,nil end
+	if ok and res and res[1]==false then return false,(type(res[2])=="string" and res[2]) or reason or "отказ" end
+	return false,reason or "нет ответа"
 end
 local function request()
-	if S.busy then UI.trInfo.Text="ждём" return end
+	if S.busy then setLabel(UI.trInfo,"ждём") return end
 	local m=me()
 	local f=findCountry(UI.friendIn.Text)
-	if not m or not f or f==m then UI.trInfo.Text="нет друга/страны" return end
+	if not m or not f or f==m then setLabel(UI.trInfo,"нет друга/страны") return end
 	local names={}
-	if S.reqMode~=3 then
-		for _,c in ipairs(S.sel) do local tn=c:GetAttribute("tileName") if tn then names[#names+1]=tostring(tn) end end
+	for _,c in ipairs(S.sel) do
+		local tn=c:GetAttribute("tileName")
+		if tn then names[#names+1]=tostring(tn) end
 	end
-	local land=(S.reqMode~=2) and emptyTiles(f) or {}
-	if #names==0 and #land==0 then UI.trInfo.Text="подсвети города или смени режим" return end
+	if #names==0 then setLabel(UI.trInfo,"подсвети города") return end
 	local txt=(UI.monIn.Text or "")
-	local money=(txt:match("^%s*$")) and math.floor(attr(f,"money")*0.9) or parseNum(txt)
+	local money=(txt:match("^%s*$")) and math.floor(friendMoney(f)*0.9) or parseNum(txt)
 	S.busy=true
 	task.spawn(function()
-		if #names>0 then
-			UI.trInfo.Text="города "..#names
-			sendTreaty(f,{takeTiles=names,giveTiles={},money=money,treatyType="Demand",manpower=0,puppet=false})
-			money=0
-			task.wait(1)
-		end
-		local i=1
-		while i<=#land and alive() do
-			local chunk={}
-			for j=i,math.min(i+59,#land) do chunk[#chunk+1]=land[j] end
-			UI.trInfo.Text=("суша %d/%d"):format(math.min(i+59,#land),#land)
-			sendTreaty(f,{takeTiles=chunk,giveTiles={},money=money,treatyType="Demand",manpower=0,puppet=false})
-			money=0
-			i+=60
-			task.wait(1)
-		end
-		UI.trInfo.Text="готово"
+		setLabel(UI.trInfo,"запрос: городов "..#names)
+		local ok,why=sendTreaty(f,{takeTiles=names,giveTiles={},money=money,treatyType="Demand",manpower=0,puppet=false})
+		setLabel(UI.trInfo,ok and ("запрошено городов: "..#names) or ("запрос отклонён: "..tostring(why)))
 		S.busy=false
 	end)
 end
 local function give()
-	if S.busy then UI.trInfo.Text="ждём" return end
+	if S.busy then setLabel(UI.trInfo,"ждём") return end
 	local m=me()
 	local f=findCountry(UI.friendIn.Text)
-	if not m or not f or f==m then UI.trInfo.Text="нет друга/страны" return end
+	if not m or not f or f==m then setLabel(UI.trInfo,"нет друга/страны") return end
 	local tiles={}
 	if S.giveMode~=3 then
 		for _,c in ipairs(cityList(m)) do
@@ -752,19 +859,12 @@ local function give()
 	if S.giveMode~=2 then
 		for _,n in ipairs(emptyTiles(m)) do tiles[#tiles+1]=n end
 	end
-	if #tiles==0 then UI.trInfo.Text="нечего отдавать" return end
+	if #tiles==0 then setLabel(UI.trInfo,"нечего отдавать") return end
 	S.busy=true
 	task.spawn(function()
-		local i=1
-		while i<=#tiles and alive() do
-			local chunk={}
-			for j=i,math.min(i+59,#tiles) do chunk[#chunk+1]=tiles[j] end
-			UI.trInfo.Text=("отдаю %d/%d"):format(math.min(i+59,#tiles),#tiles)
-			sendTreaty(f,{takeTiles={},giveTiles=chunk,money=0,treatyType="Aid",manpower=0,puppet=false})
-			i+=60
-			task.wait(1)
-		end
-		UI.trInfo.Text="отдано"
+		setLabel(UI.trInfo,"отдаю всё: "..#tiles)
+		local ok,why=sendTreaty(f,{takeTiles={},giveTiles=tiles,money=0,treatyType="Aid",manpower=0,puppet=false})
+		setLabel(UI.trInfo,ok and ("отдано всё: "..#tiles) or ("сервер не принял: "..tostring(why)))
 		S.busy=false
 	end)
 end
@@ -780,7 +880,7 @@ local function acceptScan()
 		if wl[t.Name:lower()] and not S.accepted[t] then
 			S.accepted[t]=true
 			callRemote(R.respT,{t,true},4)
-			UI.trInfo.Text="принято: "..t.Name
+			setLabel(UI.trInfo,"принято: "..t.Name)
 		end
 	end
 	for k in pairs(S.accepted) do if not k.Parent then S.accepted[k]=nil end end
@@ -805,69 +905,146 @@ local function drDamage(lvl,sea)
 	end
 	return sea and 20 or 55
 end
+local function drRange(lvl)
+	if R.SC and type(R.SC.drones)=="table" and type(R.SC.drones.range)=="table" then
+		local r=R.SC.drones.range[lvl]
+		if type(r)=="number" then return r end
+	end
+	return 60
+end
+local function histPush(u,hp)
+	local h=S.hpHist[u]
+	if not h then h={t={},v={}} S.hpHist[u]=h end
+	local now=os.clock()
+	table.insert(h.t,now); table.insert(h.v,hp)
+	while #h.t>6 do table.remove(h.t,1); table.remove(h.v,1) end
+end
+local function histSlope(u)
+	local h=S.hpHist[u]
+	if not h or #h.t<2 then return 0 end
+	local span=h.t[#h.t]-h.t[1]
+	if span<0.6 then return 0 end
+	return (h.v[#h.v]-h.v[1])/span
+end
+local function isLeaving(u)
+	if u:GetAttribute("dieOnNextRetreat")==true then return true end
+	local st=u:GetAttribute("state")
+	if type(st)=="string" and st:lower():find("retreat") then return true end
+	return false
+end
+local function leadTile(t,u)
+	if not isLeaving(u) and u:GetAttribute("state")~="Moving" then return t end
+	local m=map()
+	if not m then return t end
+	local dest=t:GetAttribute("targetTile")
+	if type(dest)=="string" then
+		local dt=m:FindFirstChild(dest)
+		if dt and dt:IsA("BasePart") then return dt end
+	end
+	local cp=t:GetAttribute("currentPath")
+	if type(cp)=="string" and cp~="" then
+		local ok,arr=pcall(function() return Http:JSONDecode(cp) end)
+		if ok and type(arr)=="table" and #arr>0 then
+			local dt=m:FindFirstChild(tostring(arr[#arr]))
+			if dt and dt:IsA("BasePart") then return dt end
+		end
+	end
+	return t
+end
+local function blockOk(m,t)
+	if not t or not t.Parent then return false end
+	local ok2,reason=pcall(R.SC.GetDroneBlockReason,m,t)
+	return ok2 and reason==nil
+end
 local function drTarget(m,lvl)
 	if not R.SC then return nil end
+	local rng=drRange(lvl)
 	local byTile={}
 	if S.drMode=="build" then
 		local r=croot()
 		if r then for _,co in ipairs(r:GetChildren()) do for _,c in ipairs(cityList(co)) do local tn=c:GetAttribute("tileName") if tn then byTile[tostring(tn)]=c end end end end
-	end
-	local cand={}
-	for _,t in ipairs(enemyTiles(S.drWar)) do
-		if S.drMode=="build" then
+		local cand={}
+		for _,t in ipairs(enemyTiles(S.drWar)) do
 			local c=byTile[t.Name]
 			if c then
 				local f=c:GetAttribute("factories")
 				f=type(f)=="number" and f or 0
-				if f>0 then cand[#cand+1]={t=t,cls=2,s=-f} end
+				if f>0 then cand[#cand+1]={t=t,f=f} end
 			end
-		else
-			local sea=t.Name:sub(1,3)=="Sea"
-			local dmg=drDamage(lvl,sea)
-			for _,u in ipairs(t:GetChildren()) do
-				local hp=u:GetAttribute("health")
-				if type(hp)~="number" then hp=u:GetAttribute("shipHealth") end
-				if type(hp)=="number" and hp>0 then
-					local st=u:GetAttribute("state")
-					local prev=S.hpPrev[u]
-					local cls=(st=="Retreating" or u:GetAttribute("dieOnNextRetreat")==true) and 0 or ((prev and hp<prev-0.5) and 1 or 2)
-					S.hpPrev[u]=hp
-					if S.drMode=="units" or hp<=dmg then cand[#cand+1]={t=t,cls=cls,s=hp} end
+		end
+		table.sort(cand,function(a,b) return a.f>b.f end)
+		local reachable=0
+		for _,r2 in ipairs(cand) do
+			local d=nearestOwnDist(r2.t.Position)
+			if d<=rng then
+				reachable+=1
+				if blockOk(m,r2.t) then
+					S.drBuildMsg=""
+					return r2.t,2
 				end
+			end
+		end
+		S.drBuildMsg=(#cand>0 and reachable==0) and ("города есть, не достают (R=%d)"):format(rng) or ((#cand>0) and "все достижимые заняты/кулдаун" or "нет вражеских городов")
+		return nil
+	end
+	local cand={}
+	for _,t in ipairs(enemyTiles(S.drWar)) do
+		local sea=t.Name:sub(1,3)=="Sea"
+		local dmg=drDamage(lvl,sea)
+		local T=rng/24
+		for _,u in ipairs(t:GetChildren()) do
+			local hp=u:GetAttribute("health")
+			if type(hp)~="number" then hp=u:GetAttribute("shipHealth") end
+			if type(hp)=="number" and hp>0 then
+				histPush(u,hp)
+				local slope=histSlope(u)
+				local pred=hp+slope*T
+				local leaving=isLeaving(u)
+				local losing=(slope<-0.5)
+				local killable=(pred<=dmg)
+				if not leaving and pred<=0.5 then S.hpPrev[u]=hp continue end
+				if S.drMode=="finish" and not killable and not leaving then S.hpPrev[u]=hp continue end
+				local predicted=leadTile(t,u)
+				local chosen=nil
+				if predicted~=t and blockOk(m,predicted) then chosen=predicted
+				elseif blockOk(m,t) then chosen=t end
+				if not chosen then S.hpPrev[u]=hp continue end
+				local cls=leaving and 0 or (losing and 1 or 2)
+				local engaged=(u:GetAttribute("attackerCount") or 0)>0
+				local score=cls*1000+pred-(engaged and 100 or 0)-(killable and 50 or 0)
+				S.hpPrev[u]=hp
+				cand[#cand+1]={t=chosen,cls=cls,s=score}
 			end
 		end
 	end
 	if #cand==0 then return nil end
 	table.sort(cand,function(a,b) if a.cls~=b.cls then return a.cls<b.cls end return a.s<b.s end)
-	for i=1,math.min(#cand,14) do
-		local t=cand[i].t
-		local ok1,sel=pcall(R.SC.CanSelectTile,m,t)
-		local ok2,reason=pcall(R.SC.GetDroneBlockReason,m,t)
-		if ok1 and sel and ok2 and reason==nil then return t,cand[i].cls end
-	end
-	return nil
+	return cand[1].t,cand[1].cls
 end
 local function droneTick()
 	local m=me()
-	if not m then UI.drInfo.Text="нет страны" return end
-	if not R.strike or not R.SC then UI.drInfo.Text="нет UseStrike/StrikesCommon" return end
+	if not m then setLabel(UI.drInfo,"нет страны") return end
+	if not R.strike or not R.SC then setLabel(UI.drInfo,"нет UseStrike/StrikesCommon") return end
 	local lvl=drLevel(m)
 	local stock=drStock(m)
-	if lvl<1 then UI.drInfo.Text="дроны не изучены" return end
-	if stock<1 then UI.drInfo.Text=("дронов 0 | ур %d"):format(lvl) return end
+	if lvl<1 then setLabel(UI.drInfo,"дроны не изучены") return end
+	if stock<1 then setLabel(UI.drInfo,("дронов 0 | ур %d"):format(lvl)) return end
 	local t,cls=drTarget(m,lvl)
-	if not t then UI.drInfo.Text=("дронов %d | ур %d | целей нет"):format(stock,lvl) return end
+	if not t then
+		setLabel(UI.drInfo,("дронов %d | ур %d | %s"):format(stock,lvl,S.drMode=="build" and S.drBuildMsg or "целей нет"))
+		return
+	end
 	local ok,res,reason=callRemote(R.strike,{t,"drone"},5)
 	if ok and res and res[1]==true then
 		S.drFired+=1
-		S.drMsg=(cls==0 and "отступающий") or (cls==1 and "теряет HP") or ("юнит "..t.Name)
+		S.drMsg=(cls==0 and "отступающий") or (cls==1 and "теряет HP") or (cls==2 and ("город "..t.Name)) or ("юнит "..t.Name)
 	else
 		S.drMsg=reason or "отказ"
 	end
-	UI.drInfo.Text=("дронов %d | ур %d | урон %d | пуск %d\n%s"):format(stock,lvl,drDamage(lvl,false),S.drFired,S.drMsg)
+	setLabel(UI.drInfo,("дронов %d | ур %d | урон %d | пуск %d\n%s"):format(stock,lvl,drDamage(lvl,false),S.drFired,S.drMsg))
 end
 
--- ========== LOW HP ==========
+-- ========== LOW HP (fix: fallback scan) ==========
 local function lhDrop(u)
 	local e=S.lh[u]; if not e then return end
 	pcall(function() if e.bb then e.bb:Destroy() end end)
@@ -888,10 +1065,9 @@ local function lhEdge()
 	h.Text="0"; h.TextColor3=C.txt; h.TextSize=10; h.Font=F.mono; h.ZIndex=21; h.Parent=f
 	return f
 end
-local function lhScan()
+local function collectUnits(tiles)
 	local found={}
-	local tiles=S.lhOwn and Cache.own or enemyTiles(S.lhWar)
-	for _,t in ipairs(tiles) do
+	for _,t in ipairs(tiles or {}) do
 		for _,u in ipairs(t:GetChildren()) do
 			local hp=u:GetAttribute("health")
 			if type(hp)~="number" then hp=u:GetAttribute("shipHealth") end
@@ -901,6 +1077,22 @@ local function lhScan()
 			end
 		end
 	end
+	return found
+end
+local function lhScan()
+	local found={}
+	local src=""
+	if S.lhOwn then
+		found=collectUnits(Cache.own); src="свои"
+	else
+		local tiles=enemyTiles(S.lhWar)
+		found=collectUnits(tiles); src=S.lhWar and "война" or "все враги"
+		if #found==0 and S.lhWar then
+			found=collectUnits(enemyTiles(false))
+			if #found>0 then src="все враги (война не дала)" end
+		end
+	end
+	S.lhSrc=src
 	table.sort(found,function(a,b) return a.h<b.h end)
 	local keep={}
 	for i=1,math.min(#found,20) do
@@ -919,7 +1111,7 @@ local function lhScan()
 	end
 	for u in pairs(S.lh) do if not keep[u] then lhDrop(u) end end
 	local n=0 for _ in pairs(S.lh) do n+=1 end
-	UI.lhInfo.Text=n.." целей"
+	setLabel(UI.lhInfo,("%d целей (%s, hp<=%d)"):format(n,src,S.lhThr))
 end
 local atan2=math.atan2 or function(y,x) return math.atan(y,x) end
 local function updateEdges()
@@ -953,7 +1145,8 @@ end
 UI.autoB.MouseButton1Click:Connect(function()
 	S.myOverride=""
 	local c=me()
-	if c then UI.myIn.Text=c.Name UI.myInfo.Text="Я: "..c.Name else UI.myIn.Text="" UI.myInfo.Text="не найдено — впиши/КАРТА" end
+	if c then UI.myIn.Text=c.Name setLabel(UI.myInfo,"Я: "..c.Name)
+	else UI.myIn.Text="" setLabel(UI.myInfo,"не найдено — впиши/КАРТА") end
 	dirty(); refreshIndex()
 end)
 UI.pickMyB.MouseButton1Click:Connect(function() armPick("my") end)
@@ -962,7 +1155,7 @@ UI.myIn.FocusLost:Connect(function()
 	local t=(UI.myIn.Text or ""):match("^%s*(.-)%s*$")
 	if t=="" then S.myOverride="" dirty() refreshIndex() return end
 	local c=findCountry(t)
-	if c then S.myOverride=c.Name UI.myIn.Text=c.Name dirty() refreshIndex() else UI.myInfo.Text="нет страны: "..t end
+	if c then S.myOverride=c.Name UI.myIn.Text=c.Name dirty() refreshIndex() else setLabel(UI.myInfo,"нет страны: "..t) end
 end)
 UI.friendIn.FocusLost:Connect(function() S.friend=(UI.friendIn.Text or ""):match("^%s*(.-)%s*$") dirty() end)
 UI.monIn.FocusLost:Connect(function() S.money=UI.monIn.Text or "" dirty() end)
@@ -979,20 +1172,23 @@ UI.modeB.MouseButton1Click:Connect(function()
 	dirty()
 end)
 UI.maxB.MouseButton1Click:Connect(function()
-	S.limitMax=not S.limitMax
-	chip(UI.maxB,S.limitMax,C.amber)
-	UI.maxB.Text=S.limitMax and "MAX ✓" or "MAX"
-	UI.limIn.Text=S.limitMax and "MAX" or tostring(S.limN)
+	if S.limit=="max" then S.limit=7 UI.limIn.Text="7" chip(UI.maxB,false,C.amber) UI.maxB.Text="MAX"
+	else S.limit="max" UI.limIn.Text="MAX" chip(UI.maxB,true,C.amber) UI.maxB.Text="MAX ✓" end
+	dirty()
+end)
+UI.defB.MouseButton1Click:Connect(function()
+	S.defOn=not S.defOn
+	chip(UI.defB,S.defOn)
+	UI.defB.Text=S.defOn and "ЗАЩИТА: ВКЛ" or "ЗАЩИТА: ВЫКЛ"
+end)
+UI.dirB.MouseButton1Click:Connect(function()
+	S.hlDir=(S.hlDir=="lt") and "gt" or "lt"
+	UI.dirB.Text=(S.hlDir=="lt") and "<" or ">"
+	chip(UI.dirB,S.hlDir=="gt",C.amber)
 	dirty()
 end)
 UI.hlB.MouseButton1Click:Connect(highlight)
-UI.clrB.MouseButton1Click:Connect(function() clearMarks() UI.trInfo.Text="снято" end)
-UI.reqModeB.MouseButton1Click:Connect(function()
-	S.reqMode=S.reqMode%3+1
-	UI.reqModeB.Text=REQ_TXT[S.reqMode]
-	chip(UI.reqModeB,S.reqMode~=1,C.amber)
-	dirty()
-end)
+UI.clrB.MouseButton1Click:Connect(function() clearMarks() setLabel(UI.trInfo,"снято") end)
 UI.giveModeB.MouseButton1Click:Connect(function()
 	S.giveMode=S.giveMode%3+1
 	UI.giveModeB.Text=GIVE_TXT[S.giveMode]
@@ -1023,7 +1219,7 @@ UI.lhB.MouseButton1Click:Connect(function()
 	S.lhOn=not S.lhOn
 	chip(UI.lhB,S.lhOn)
 	UI.lhB.Text=S.lhOn and "LOW HP: ВКЛ" or "LOW HP: ВЫКЛ"
-	if not S.lhOn then lhClear() UI.lhInfo.Text="выкл" end
+	if not S.lhOn then lhClear() setLabel(UI.lhInfo,"выкл") end
 end)
 UI.lhIn.FocusLost:Connect(function() S.lhThr=math.clamp(math.floor(tonumber(UI.lhIn.Text) or 35),1,100) UI.lhIn.Text=tostring(S.lhThr) dirty() end)
 UI.ownB.MouseButton1Click:Connect(function() S.lhOwn=not S.lhOwn chip(UI.ownB,S.lhOwn) dirty() end)
@@ -1034,19 +1230,19 @@ UI.lhWarB.MouseButton1Click:Connect(function()
 	dirty()
 end)
 UI.stopB.MouseButton1Click:Connect(function()
-	S.farmOn,S.drOn,S.lhOn,S.accOn=false,false,false,false
+	S.farmOn,S.drOn,S.lhOn,S.accOn,S.defOn=false,false,false,false,false
 	S.pick=nil; S.stopAll=true
 	chip(UI.farmB,false) UI.farmB.Text="ФАРМ: ВЫКЛ"
 	chip(UI.drB,false) UI.drB.Text="ДРОНЫ: ВЫКЛ"
 	chip(UI.lhB,false) UI.lhB.Text="LOW HP: ВЫКЛ"
 	chip(UI.accB,false)
+	chip(UI.defB,false) UI.defB.Text="ЗАЩИТА: ВЫКЛ"
 	chip(UI.pickMyB,false) UI.pickMyB.Text="КАРТА"
 	chip(UI.pickFrB,false) UI.pickFrB.Text="КАРТА"
 	lhClear() clearMarks()
-	UI.trInfo.Text="стоп"
+	setLabel(UI.trInfo,"стоп")
 end)
 
--- ========== cleanup old world markers ==========
 task.spawn(function()
 	local m=workspace:FindFirstChild("Map") or workspace:WaitForChild("Map",10)
 	if not m then return end
@@ -1057,7 +1253,6 @@ task.spawn(function()
 	end
 end)
 
--- ========== loops ==========
 local edgeAcc=0
 track(RunS.Heartbeat:Connect(function(dt)
 	if not alive() then return end
@@ -1073,18 +1268,19 @@ task.spawn(function()
 end)
 task.spawn(function()
 	while alive() do
-		if S.drOn then pcall(droneTick) end
-		for k in pairs(S.hpPrev) do if not k.Parent then S.hpPrev[k]=nil end end
-		task.wait(S.drInt)
+		if S.defOn then pcall(defTick) end
+		task.wait(2)
 	end
 end)
 task.spawn(function()
 	while alive() do
-		if S.lhOn then pcall(lhScan) end
-		pcall(acceptScan)
-		task.wait(0.5)
+		if S.drOn then pcall(droneTick) end
+		for k in pairs(S.hpPrev) do if not k.Parent then S.hpPrev[k]=nil end end
+		for k in pairs(S.hpHist) do if not k.Parent then S.hpHist[k]=nil end end
+		task.wait(S.drInt)
 	end
 end)
+task.spawn(function() while alive() do if S.lhOn then pcall(lhScan) end pcall(acceptScan) task.wait(0.5) end end)
 task.spawn(function()
 	while alive() do
 		task.wait(0.25)
@@ -1108,8 +1304,8 @@ task.spawn(function()
 			if m then
 				local tf,tq=0,0
 				for _,c in ipairs(cityList(m)) do local _,f,q=prog(c) tf+=f tq+=q end
-				if S.myOverride=="" or UI.myInfo.Text:sub(1,2)=="Я:" then
-					UI.myInfo.Text=("Я: %s | заводы %d+%d | $%d"):format(m.Name,tf,tq,math.floor(attr(m,"money")))
+				if S.myOverride=="" or (labelCache[UI.myInfo] or ""):sub(1,2)=="Я:" then
+					setLabel(UI.myInfo,("Я: %s | заводы %d+%d | $%d"):format(m.Name,tf,tq,math.floor(attr(m,"money"))))
 				end
 			end
 			for _,rec in ipairs(S.marks) do
@@ -1125,7 +1321,7 @@ task.spawn(function()
 	end
 end)
 refreshIndex()
-print("HH LITE V21 OK")
+print("HH LITE V28 OK")
 end
 local ok,err=pcall(main)
-if not ok then warn("HH LITE V21 ERR: "..tostring(err)) end
+if not ok then warn("HH LITE V28 ERR: "..tostring(err)) end
