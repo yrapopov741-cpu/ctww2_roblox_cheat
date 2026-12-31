@@ -1,5 +1,5 @@
--- HH lite v38 · tap-pick raycast (no diplomacy menu) · mine/all highlight · country autocomplete
-print("HH LITE V38 START")
+-- HH lite · drones final (bayes decide + standing regen window)
+print("HH LITE START")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
 local UIS=game:GetService("UserInputService")
@@ -369,7 +369,7 @@ set(UI.head,"Size",UDim2.new(1,0,0,40)) set(UI.head,"BackgroundColor3",C.sur) se
 cor(UI.head,10)
 local title=Instance.new("TextLabel")
 set(title,"Size",UDim2.new(1,-76,1,0)) set(title,"Position",UDim2.fromOffset(10,0)) set(title,"BackgroundTransparency",1)
-set(title,"Text","⋮⋮  HH v38 · тяни здесь") set(title,"TextColor3",C.mut) set(title,"TextSize",12) set(title,"Font",F.bold) set(title,"TextXAlignment",Enum.TextXAlignment.Left) set(title,"ZIndex",32) title.Parent=UI.head
+set(title,"Text","⋮⋮  HH lite · тяни здесь") set(title,"TextColor3",C.mut) set(title,"TextSize",12) set(title,"Font",F.bold) set(title,"TextXAlignment",Enum.TextXAlignment.Left) set(title,"ZIndex",32) title.Parent=UI.head
 UI.hide=Instance.new("TextButton")
 set(UI.hide,"Size",UDim2.fromOffset(60,22)) set(UI.hide,"Position",UDim2.new(1,-66,0,9)) set(UI.hide,"BackgroundColor3",C.btn)
 set(UI.hide,"Text","СКРЫТЬ") set(UI.hide,"TextColor3",C.txt) set(UI.hide,"TextSize",10) set(UI.hide,"Font",F.med) set(UI.hide,"AutoButtonColor",false) set(UI.hide,"BorderSizePixel",0) set(UI.hide,"ZIndex",33) UI.hide.Parent=UI.head
@@ -549,7 +549,7 @@ local b7=row(UI.pages[2],26) UI.wlIn=I(b7,0.64,S.wl,"принятие от (,)")
 local d1=row(UI.pages[3],28) UI.drB=B(d1,0.62,"ДРОНЫ: ВЫКЛ") UI.drIn=I(d1,0.38,tostring(D.int),"скан,с")
 local d2=row(UI.pages[3],26) UI.drModeB=B(d2,1,"РЕЖИМ: ДОБИВАТЬ",10)
 local d3=row(UI.pages[3],26) UI.warB=B(d3,1,(D.war and "ТОЛЬКО ВОЙНА" or "ВСЕ ВРАГИ"),10)
-local d4=row(UI.pages[3],26) LB(d4,0.26,"ТОЧН%")
+local d4=row(UI.pages[3],26) LB(d4,0.26,"АГРЕС%")
 mkStep(d4,0.74,0,100,function() return D.pct end,function(v) D.pct=v end)
 UI.drInfo=L(UI.pages[3],52)
 local h1=row(UI.pages[4],28) UI.lhB=B(h1,0.56,"LOW HP: ВЫКЛ",10) UI.lhIn=I(h1,0.2,tostring(S.lhThr),"HP") UI.ownB=B(h1,0.24,"СВОИ",10)
@@ -1114,11 +1114,110 @@ local function acceptScan()
 	for k in pairs(S.accepted) do if not k.Parent then S.accepted[k]=nil end end
 end
 
+-- ===== bayes decide (Opus) =====
 local DR={}
-local KZ={-2.857,-1.356,0,1.356,2.857}
-local KW={0.0113,0.2221,0.5333,0.2221,0.0113}
-local FDEV={-1,0,1}
-local FW={0.25,0.5,0.25}
+local GL_X={-0.9681602395,-0.8360311073,-0.6133714327,-0.3242534234,0,0.3242534234,0.6133714327,0.8360311073,0.9681602395}
+local GL_W={0.0812743884,0.1806481607,0.2606106964,0.3123470770,0.3302393550,0.3123470770,0.2606106964,0.1806481607,0.0812743884}
+local F_NODES={{-math.sqrt(3),1/6},{0,2/3},{math.sqrt(3),1/6}}
+local D_MIN,D_MAX=8,14
+local STAND_MIN,STAND_MAX=3,12
+local function Phi(x)
+	local ax=math.abs(x)
+	local t=1/(1+0.2316419*ax)
+	local p=t*(0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))))
+	local tail=0.3989422804*math.exp(-0.5*ax*ax)*p
+	return (x>=0) and (1-tail) or tail
+end
+local function SdPrior(x)
+	return math.clamp((D_MAX-x)/(D_MAX-D_MIN),0,1)
+end
+local function makeSdStand(v)
+	local hi=STAND_MAX*v
+	local span=(STAND_MAX-STAND_MIN)*v
+	return function(x) return math.clamp((hi-x)/span,0,1) end
+end
+local function hitProb(d1,d2,s,e,F,sigma_F,mu_k,sig_k,Sd,F2)
+	F2=F2 or F
+	local K=(e>0) and (d1/(s*e)) or math.huge
+	local function cdf(k)
+		return Phi((math.log(math.min(k,K))-mu_k)/sig_k)
+	end
+	local norm=Phi((math.log(K)-mu_k)/sig_k)
+	if norm<1e-9 then return 0,0 end
+	local p1,p2=0,0
+	for _,node in ipairs(F_NODES) do
+		local x,w=node[1],node[2]
+		local t1=e+math.max(1.2,F*(1+x*sigma_F))
+		local t2=e+math.max(1.2,F2*(1+x*sigma_F))
+		p1=p1+w*cdf(d1/(s*t1))
+		local high=0
+		if d2 then
+			high=cdf((d1+d2)/(s*t2))
+		else
+			local h=(D_MAX-D_MIN)/6
+			for i=0,5 do
+				local lo=D_MIN+i*h
+				high=high+(Sd(lo)-Sd(lo+h))*cdf((d1+lo+h/2)/(s*t2))
+			end
+		end
+		p2=p2+w*(high-cdf(d1/(s*t2)))
+	end
+	return p1/norm,p2/norm
+end
+local function posterior(d1,s,T1,mu_k,sig_k,g)
+	local sm=math.max(math.sqrt(2/3)*g/T1,0.05)
+	local v=1/(1/sig_k^2+1/sm^2)
+	local mu=v*(mu_k/sig_k^2+math.log(d1/(s*T1))/sm^2)
+	return mu,math.sqrt(v)
+end
+local function switchValue(d1,d2,s,T1,F,sigT,mu_k,sig_k,g,Sd)
+	local mu,sig=posterior(d1,s,T1,mu_k,sig_k,g)
+	local nodes=d2 and {{d2,1}} or {{8.676,5/18},{11,8/18},{13.324,5/18}}
+	local V=0
+	for _,n in ipairs(nodes) do
+		local pStay,pNext=hitProb(n[1],nil,s,0,F,sigT,mu,sig,Sd)
+		V=V+n[2]*math.max(pStay,pNext)
+	end
+	return V
+end
+local function waitForSwitch(d1,d2,s,e,F,sigT,mu_k,sig_k,g,Sd)
+	local zMax=4
+	if e>0 then
+		zMax=math.min(4,(math.log(d1/(s*e))-mu_k)/sig_k)
+	end
+	local c,hh=(zMax-4)/2,(zMax+4)/2
+	local V=0
+	for j=1,9 do
+		local z=c+hh*GL_X[j]
+		local w=GL_W[j]*math.exp(-0.5*z*z)
+		local k=math.exp(mu_k+sig_k*z)
+		local T1=d1/(s*k)
+		V=V+w*switchValue(d1,d2,s,T1,F,sigT,mu_k,sig_k,g,Sd)
+	end
+	return V
+end
+local function decide(d1,d2,s,e,F,sigma_F,mu_k,sig_k,Sd,dt,cLoss,g,F2)
+	g=g or 0
+	F2=F2 or F
+	local function stay(x)
+		if x<=0 then return 1 end
+		return Phi((math.log(d1/(s*x))-mu_k)/sig_k)
+	end
+	if stay(e)<1e-4 then
+		return "wait",{reason="missed"}
+	end
+	local sigT=math.sqrt(sigma_F^2+g^2/(3*F^2))
+	local p1,p2=hitProb(d1,d2,s,e,F,sigT,mu_k,sig_k,Sd,F2)
+	local n1,n2=hitProb(d1,d2,s,e+dt,F,sigT,mu_k,sig_k,Sd,F2)
+	local q=1-stay(e+dt)/stay(e)
+	local vFire=math.max(p1,p2)
+	local vSw=switchValue(d1,d2,s,e+dt/2,F,sigT,mu_k,sig_k,g,Sd)
+	local vStep=(1-q)*math.max(n1,n2)+q*vSw-(d2 and 0 or cLoss*q)
+	local vObs=waitForSwitch(d1,d2,s,e,F,sigT,mu_k,sig_k,g,Sd)
+	local act=(vFire>=math.max(vStep,vObs)) and "fire" or "wait"
+	return act,{target=(p1>=p2) and 1 or 2,P1=p1,P2=p2,q=q,vFire=vFire,vStep=vStep,vObs=vObs}
+end
+
 function DR.level(m)
 	if R.SC and R.SC.GetDroneLevel then
 		local ok,v=pcall(R.SC.GetDroneLevel,m)
@@ -1224,18 +1323,25 @@ function DR.path(t,u)
 	D.pathCache[u]=c
 	return c
 end
-function DR.track(u,tile)
+function DR.track(u,tile,dt)
 	local now=os.clock()
 	local asp=attrSpeed(u)
+	local p=unitPart(u)
 	local h=D.hist[u]
 	if not h then
-		h={tile=tile,tileAt=now,lastSeen=now,gap=0,asp=asp,dwell=D.dwell,prev=tile.Position}
+		h={tile=tile,tileAt=now,lastSeen=now,gap=0,asp=asp,dwell=D.dwell,prev=tile.Position,
+			still=0,x=p and p.Position.X or 0,z=p and p.Position.Z or 0,t=now}
 		D.hist[u]=h
 		return h
 	end
 	local g=now-h.lastSeen
 	if g>h.gap then h.gap=g end
 	h.lastSeen=now h.asp=asp
+	if p then
+		local d=dxz(p.Position,{X=h.x,Z=h.z})
+		if d<0.05 then h.still=h.still+dt else h.still=0 end
+		h.x,h.z,h.t=p.Position.X,p.Position.Z,now
+	end
 	if tile~=h.tile then
 		local spent=now-h.tileAt
 		if h.gap<0.35 and spent>0.5 and spent<25 then
@@ -1251,79 +1357,52 @@ function DR.track(u,tile)
 				end
 			end
 		end
-		h.prev=h.tile.Position h.tile=tile h.tileAt=now h.gap=0
+		h.prev=h.tile.Position h.tile=tile h.tileAt=now h.gap=0 h.still=0
 	end
 	return h
 end
-local function probTile(kn,kw,s,e,Fl,rel,Dprev,Dnext,isLast,lo,hi)
-	local acc=0
-	for j=1,3 do
-		local fe=Fl*(1+rel*FDEV[j])+e
-		local wj=FW[j]
-		for i=1,5 do
-			local w=kw[i]
-			if w>0 then
-				local X=s*kn[i]*fe
-				if isLast then
-					if X>=Dprev then
-						local sv=(hi-(X-Dprev))/(hi-lo)
-						if sv>0 then
-							if sv>1 then sv=1 end
-							acc=acc+wj*w*sv
-						end
-					end
-				elseif X>=Dprev and X<Dnext then
-					acc=acc+wj*w
-				end
-			end
-		end
-	end
-	return acc
-end
+local function cLossNow() return 0.5+(D.pct/100)*3 end
 function DR.aim(m,u,t,h,now,gap)
 	local p=DR.path(t,u)
 	local s=h.asp
+	local v=s*D.factor
 	local eObs=now-h.tileAt
 	local e=eObs+gap*0.5
-	local d1=(p.n>1) and (p.D[2]-p.D[1]) or D.dMean
-	local kmax=(eObs>0.05) and (d1/(s*eObs)) or math.huge
 	local mu=math.log(D.factor)
 	local sig=math.max(0.10,0.35/math.sqrt(1+D.hops))
-	local kn,kw={},{}
-	local sum=0
-	for i=1,5 do
-		local k=math.exp(mu+sig*KZ[i])
-		if k<kmax then kn[i]=k kw[i]=KW[i] sum=sum+KW[i] else kn[i]=0 kw[i]=0 end
+	local standing=h.still>0.4
+	local d1,d2,Sd
+	if standing then
+		d1=v*9
+		d2=nil
+		Sd=function(x) return 0 end
+	else
+		d1=(p.n>1) and (p.D[2]-p.D[1]) or D.dMean
+		d2=nil
+		Sd=makeSdStand(v)
 	end
-	if sum<=0 then
-		kn[3]=D.factor kw[3]=1 sum=1
-	end
-	for i=1,5 do kw[i]=kw[i]/sum end
-	local lo=math.max(5,D.dMean*0.75)
-	local hi=math.max(lo+2,D.dMean*1.35)
-	local thr=0.15+D.pct/100*0.70
-	local v=s*D.factor
-	local opts={}
-	for i=1,p.n do
-		local Fl,rel=DR.flight(m,p.tiles[i])
-		local Dprev=p.D[i]
-		local isLast=(i==p.n)
-		local Dnext=(not isLast) and p.D[i+1] or math.huge
-		local pr=probTile(kn,kw,s,e,Fl,rel,Dprev,Dnext,isLast,lo,hi)
-		if pr>=thr then
-			local n=D.idxN[i] or 0
-			local adj=0
-			if n>=4 then adj=math.clamp(((D.idxK[i] or 0)/n-0.5)*0.10,-0.06,0.06) end
-			opts[#opts+1]={tile=p.tiles[i],idx=i,p=pr,F=Fl,score=pr-0.04*(i-1)+adj,
-				tin=Dprev/v-e,tout=(isLast and (Dprev/v-e+D.dMean) or (Dnext/v-e)),unit=u,v=v}
+	local F1,rel1=DR.flight(m,p.tiles[1])
+	local F2,rel2=F1,rel1
+	if p.n>1 then F2,rel2=DR.flight(m,p.tiles[2]) end
+	local sigmaF=math.max(rel1,rel2)
+	local act,info=decide(d1,d2,s,e,F1,sigmaF,mu,sig,Sd,0.05,cLossNow(),gap,F2)
+	if act~="fire" then return nil end
+	local idx=info.target
+	if idx>p.n then idx=p.n end
+	local tile=p.tiles[idx]
+	if not tile or not DR.valid(m,tile) then
+		local alt=(idx==1 and p.n>1) and p.tiles[2] or ((idx==2) and p.tiles[1] or nil)
+		if alt and DR.valid(m,alt) then
+			tile=alt idx=(alt==p.tiles[1]) and 1 or 2
+		else
+			return nil
 		end
 	end
-	if #opts==0 then return nil end
-	table.sort(opts,function(a,b) return a.score>b.score end)
-	for i=1,math.min(#opts,2) do
-		if DR.valid(m,opts[i].tile) then return opts[i] end
-	end
-	return nil
+	local P=(idx==1) and info.P1 or info.P2
+	if P<0.12 then return nil end
+	local F=(idx==1) and F1 or F2
+	return {tile=tile,idx=idx,F=F,p=P,unit=u,v=v,standing=standing,
+		vFire=info.vFire,vStep=info.vStep,vObs=info.vObs}
 end
 function DR.sample()
 	local m=me()
@@ -1378,7 +1457,7 @@ function DR.sample()
 	for k,v in pairs(D.originCache) do if not k.Parent or now-v.t>10 then D.originCache[k]=nil end end
 	for k,v in pairs(Valid) do if not k.Parent or now-v.t>4 then Valid[k]=nil end end
 end
-function DR.tracker()
+function DR.tracker(dt)
 	local m=me()
 	if not m then D.best=nil return end
 	if #D.cand==0 then
@@ -1392,7 +1471,7 @@ function DR.tracker()
 		for _,cd in ipairs(D.cand) do
 			if DR.valid(m,cd.t) then
 				local Fl=DR.flight(m,cd.t)
-				best={tile=cd.t,idx=1,p=1,F=Fl,tin=0,tout=0,unit=nil,v=0,fact=cd.hp}
+				best={tile=cd.t,idx=1,p=1,F=Fl,unit=nil,v=0,standing=false,vFire=1,vStep=0,vObs=0}
 				break
 			end
 		end
@@ -1404,7 +1483,7 @@ function DR.tracker()
 			if checked>=8 then break end
 			local u,t=cd.u,cd.t
 			if u and u.Parent and t and t.Parent then
-				local h=DR.track(u,t)
+				local h=DR.track(u,t,dt)
 				if not locked[u] then
 					free=free+1
 					checked=checked+1
@@ -1419,16 +1498,17 @@ function DR.tracker()
 	if best then
 		D.best=best D.noWin=0
 	else
-		D.best=nil D.noWin=D.noWin+0.1
+		D.best=nil D.noWin=D.noWin+dt
 	end
 end
 function DR.label()
 	local best=D.best
 	if best then
-		setLabel(UI.drInfo,("целей %d своб %d | v=%.2f dср %.1f\nокно %.1f-%.1f лёт %.2f P=%.0f%%\n→ %s idx%d\nпуск %d убил %d мимо %d | %s"):format(
-			D.cands,D.free,best.v or 0,D.dMean,best.tin,best.tout,best.F,best.p*100,best.tile.Name,best.idx,D.fired,D.kills,D.miss,D.msg))
+		setLabel(UI.drInfo,("целей %d своб %d | v=%.2f %s\nP=%.0f%% лёт %.2f → %s idx%d\nV: fire %.2f step %.2f obs %.2f\nпуск %d убил %d мимо %d | %s"):format(
+			D.cands,D.free,best.v,best.standing and "СТОИТ" or "идёт",best.p*100,best.F,best.tile.Name,best.idx,
+			best.vFire,best.vStep,best.vObs,D.fired,D.kills,D.miss,D.msg))
 	else
-		setLabel(UI.drInfo,("целей %d своб %d | окна нет %.1fс\nТОЧН %d%% | k=%.2f хопов %d | dср %.1f\nпуск %d убил %d мимо %d | %s"):format(
+		setLabel(UI.drInfo,("целей %d своб %d | ждём %.1fс\nАГРЕС %d%% | k=%.2f хопов %d | dср %.1f\nпуск %d убил %d мимо %d | %s"):format(
 			D.cands,D.free,D.noWin,D.pct,D.factor,D.hops,D.dMean,D.fired,D.kills,D.miss,D.msg))
 	end
 end
@@ -1757,7 +1837,11 @@ track(RunS.Heartbeat:Connect(function(dt)
 	if edgeAcc>=1/15 then edgeAcc=0 updateEdges() end
 	if D.on then
 		drAcc=drAcc+dt
-		if drAcc>=0.1 then drAcc=0 DR.tracker() end
+		if drAcc>=0.1 then
+			local step=drAcc
+			drAcc=0
+			DR.tracker(step)
+		end
 		lblAcc=lblAcc+dt
 		if lblAcc>=0.25 then lblAcc=0 DR.label() end
 	end
@@ -1836,7 +1920,7 @@ task.spawn(function()
 	end
 end)
 refreshIndex()
-print("HH LITE V38 OK")
+print("HH LITE OK")
 end
 local ok,err=pcall(main)
-if not ok then warn("HH LITE V38 ERR: "..tostring(err)) end
+if not ok then warn("HH LITE ERR: "..tostring(err)) end
