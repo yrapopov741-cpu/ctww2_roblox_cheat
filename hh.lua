@@ -1,4 +1,4 @@
--- HH lite · drones final (bayes decide + standing regen window)
+-- HH lite · drones final (retreat-only fix)
 print("HH LITE START")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -1114,7 +1114,7 @@ local function acceptScan()
 	for k in pairs(S.accepted) do if not k.Parent then S.accepted[k]=nil end end
 end
 
--- ===== bayes decide (Opus) =====
+-- ===== bayes decide =====
 local DR={}
 local GL_X={-0.9681602395,-0.8360311073,-0.6133714327,-0.3242534234,0,0.3242534234,0.6133714327,0.8360311073,0.9681602395}
 local GL_W={0.0812743884,0.1806481607,0.2606106964,0.3123470770,0.3302393550,0.3123470770,0.2606106964,0.1806481607,0.0812743884}
@@ -1363,6 +1363,7 @@ function DR.track(u,tile,dt)
 end
 local function cLossNow() return 0.5+(D.pct/100)*3 end
 function DR.aim(m,u,t,h,now,gap)
+	if D.mode=="finish" and not isRetreat(u) then return nil end
 	local p=DR.path(t,u)
 	local s=h.asp
 	local v=s*D.factor
@@ -1439,7 +1440,12 @@ function DR.sample()
 		for _,t in ipairs(tiles) do
 			if t.Parent then
 				for _,u in ipairs(t:GetChildren()) do
-					local ok=(D.mode=="finish") and isRetreat(u) or (unitHP(u)~=nil)
+					local ok
+					if D.mode=="finish" then
+						ok=isRetreat(u)
+					else
+						ok=(unitHP(u)~=nil)
+					end
 					if ok then
 						local hp=unitHP(u)
 						if hp and hp>0 then found[#found+1]={t=t,u=u,hp=hp} end
@@ -1483,6 +1489,7 @@ function DR.tracker(dt)
 			if checked>=8 then break end
 			local u,t=cd.u,cd.t
 			if u and u.Parent and t and t.Parent then
+				if D.mode=="finish" and not isRetreat(u) then continue end
 				local h=DR.track(u,t,dt)
 				if not locked[u] then
 					free=free+1
@@ -1514,6 +1521,9 @@ function DR.label()
 end
 function DR.fire()
 	local now=os.clock()
+	if D.best and D.mode=="finish" and D.best.unit and not isRetreat(D.best.unit) then
+		D.best=nil
+	end
 	if D.best and now>=D.cool then
 		local b=D.best
 		local dup=false
