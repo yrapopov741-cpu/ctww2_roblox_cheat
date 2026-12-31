@@ -1,4 +1,4 @@
--- HH lite · drones final (retreat-only fix)
+-- HH lite · drones final + notmax highlight
 print("HH LITE START")
 local Players=game:GetService("Players")
 local RS=game:GetService("ReplicatedStorage")
@@ -543,7 +543,7 @@ mkStep(b3,0.56,0,60,function() return S.hlThr end,function(v) S.hlThr=v end)
 local b4=row(UI.pages[2],28) UI.hlB=B(b4,0.28,"ПОДСВЕТ",10) UI.mineB=B(b4,0.22,"МОИ",10) UI.allB=B(b4,0.22,"ВСЁ",10) UI.clrB=B(b4,0.28,"СНЯТЬ",10)
 local GIVE_TXT={"ОТДАТЬ: ВСЁ","ОТДАТЬ: ГОРОДА","ОТДАТЬ: СУША"}
 local b5=row(UI.pages[2],26) UI.giveModeB=B(b5,0.4,GIVE_TXT[S.giveMode],10) UI.monIn=I(b5,0.6,S.money,"деньги (пусто=90%)")
-local b6=row(UI.pages[2],28) UI.reqB=B(b6,0.5,"ЗАПРОС") UI.giveB=B(b6,0.5,"ОТДАТЬ")
+local b6=row(UI.pages[2],28) UI.reqB=B(b6,0.4,"ЗАПРОС") UI.notmaxB=B(b6,0.28,"НЕ МАКС",9) UI.giveB=B(b6,0.32,"ОТДАТЬ")
 UI.trInfo=L(UI.pages[2],18)
 local b7=row(UI.pages[2],26) UI.wlIn=I(b7,0.64,S.wl,"принятие от (,)") UI.accB=B(b7,0.36,"ПРИЁМ",10)
 local d1=row(UI.pages[3],28) UI.drB=B(d1,0.62,"ДРОНЫ: ВЫКЛ") UI.drIn=I(d1,0.38,tostring(D.int),"скан,с")
@@ -742,6 +742,37 @@ local function highlightAll()
 			if g then S.marks[#S.marks+1]={gui=g,city=r.c} S.sel[#S.sel+1]=r.c n=n+1 end
 		end
 		setLabel(UI.trInfo,("все города: %d/%d"):format(n,#list))
+	end)
+	if not ok then setLabel(UI.trInfo,"ERR: "..tostring(err)) end
+end
+local function highlightNotMax()
+	local ok,err=pcall(function()
+		clearMarks()
+		local f=findCountry(UI.friendIn.Text)
+		if not f then setLabel(UI.trInfo,"нет страны друга") return end
+		local fk=ckey(col(f))
+		local n=0
+		for _,c in ipairs(cityList(f)) do
+			if n>=500 then break end
+			if not isCap(c) then
+				local eff=prog(c)
+				if eff<cmax(c) then
+					local t=tileFor(c)
+					if t and t.Parent then
+						local ok2,tc=pcall(function() return t.Color end)
+						if (not fk) or (ok2 and ckey(tc)==fk) then
+							local g=marker(t,markText(c),nil,"HH_CITY",C.amber)
+							if g then
+								S.marks[#S.marks+1]={gui=g,city=c}
+								S.sel[#S.sel+1]=c
+								n=n+1
+							end
+						end
+					end
+				end
+			end
+		end
+		setLabel(UI.trInfo,("не макс: %d (в запрос)"):format(n))
 	end)
 	if not ok then setLabel(UI.trInfo,"ERR: "..tostring(err)) end
 end
@@ -1584,7 +1615,7 @@ function DR.fire()
 					D.miss=D.miss+1
 				end
 			end
-			table.remove(D.shots,i)
+			table.remove(shots,i)
 		end
 	end
 end
@@ -1775,6 +1806,7 @@ end)
 UI.hlB.MouseButton1Click:Connect(highlight)
 UI.mineB.MouseButton1Click:Connect(highlightMine)
 UI.allB.MouseButton1Click:Connect(highlightAll)
+UI.notmaxB.MouseButton1Click:Connect(highlightNotMax)
 UI.clrB.MouseButton1Click:Connect(function() clearMarks() setLabel(UI.trInfo,"снято") end)
 UI.giveModeB.MouseButton1Click:Connect(function()
 	S.giveMode=S.giveMode%3+1
